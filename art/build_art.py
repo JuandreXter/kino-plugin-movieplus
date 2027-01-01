@@ -418,6 +418,136 @@ def popcorn(w=120, h=150) -> Image.Image:
         d.ellipse((x - r, y - r, x + r, y + r), fill=(245, 238, 210, 255), outline=(210, 180, 110, 255), width=1)
     return img
 
+
+# ---------- Arte editorial: placas inclinadas, barras y letreros ----------
+
+def _font(paths, size):
+    for p in paths:
+        if Path(p).exists():
+            return ImageFont.truetype(p, size)
+    return ImageFont.load_default()
+
+
+def shade_hero(w=412, h=600) -> Image.Image:
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    px = img.load()
+    for y in range(h):
+        t = y / max(1, h - 1)
+        a = int(60 * max(0.0, 1 - t * 4.0) + 252 * (t ** 2.2))
+        for x in range(w):
+            px[x, y] = (7, 7, 11, min(255, a))
+    return img
+
+
+def bar_track(w=200, h=16) -> Image.Image:
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rounded_rectangle((0, 0, w - 1, h - 1), radius=h // 2, fill=(58, 38, 72, 255))
+    return img
+
+
+def bar_fill(w=200, h=16) -> Image.Image:
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    px = img.load()
+    for x in range(w):
+        t = x / max(1, w - 1)
+        r = int(244 - 18 * t)
+        g = int(196 - 26 * t)
+        b = int(82 - 16 * t)
+        for y in range(h):
+            px[x, y] = (r, g, b, 255)
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=h // 2, fill=255)
+    img.putalpha(mask)
+    return img
+
+
+def slab(color="gold", w=340, h=60) -> Image.Image:
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img, "RGBA")
+    skew = int(h * 0.34)
+    pts = [(skew, 0), (w, 0), (w - skew, h), (0, h)]
+    if color == "gold":
+        px = img.load()
+        mask = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(mask).polygon(pts, fill=255)
+        for y in range(h):
+            t = y / max(1, h - 1)
+            r = int(250 - 20 * t)
+            g = int(206 - 34 * t)
+            b = int(96 - 26 * t)
+            for x in range(w):
+                px[x, y] = (r, g, b, 255)
+        img.putalpha(mask)
+        d.polygon(pts, outline=(255, 226, 150, 200))
+        d.line([(skew + 2, 2), (w - 2, 2)], fill=(255, 240, 190, 190), width=2)
+    elif color == "white":
+        d.polygon(pts, fill=(245, 242, 234, 255))
+    else:
+        d.polygon(pts, fill=(12, 11, 16, 246))
+        d.polygon(pts, outline=(232, 176, 74, 120))
+    return img
+
+
+def corners(w=80, h=112) -> Image.Image:
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img, "RGBA")
+    L = 18
+    t = 4
+    G = (232, 176, 74, 255)
+    d.rectangle((0, 0, L, t), fill=G)
+    d.rectangle((0, 0, t, L), fill=G)
+    d.rectangle((w - L, 0, w, t), fill=G)
+    d.rectangle((w - t, 0, w, L), fill=G)
+    d.rectangle((0, h - t, L, h), fill=G)
+    d.rectangle((0, h - L, t, h), fill=G)
+    d.rectangle((w - L, h - t, w, h), fill=G)
+    d.rectangle((w - t, h - L, w, h), fill=G)
+    d.rectangle((w // 2 - 14, h - 8, w // 2 + 14, h), fill=(232, 176, 74, 255))
+    return img
+
+
+def lettering(text, size=46, color=CREAM) -> Image.Image:
+    font = _font([r"C:\Windows\Fonts\impact.ttf", r"C:\Windows\Fonts\arialbd.ttf"], size)
+    tmp = Image.new("RGBA", (10, 10))
+    bb = ImageDraw.Draw(tmp).textbbox((0, 0), text, font=font)
+    tw = bb[2] - bb[0] + 12
+    th = bb[3] - bb[1] + 12
+    img = Image.new("RGBA", (tw + 14, th + 8), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img, "RGBA")
+    d.text((10 - bb[0] + 3, 6 - bb[1] + 3), text, font=font, fill=(0, 0, 0, 190))
+    d.text((10 - bb[0], 6 - bb[1]), text, font=font, fill=color + (255,))
+    shear = 0.18
+    img = img.transform((img.width + int(img.height * shear), img.height), Image.AFFINE, (1, shear, -shear * img.height, 0, 1, 0), resample=Image.BICUBIC)
+    return img
+
+
+def display_set() -> dict:
+    texts = {
+        "L_ESTRENO": "ELIGE TU ESTRENO",
+        "L_HOY": "HOY EN LA SALA",
+        "L_CARTELERA": "EN CARTELERA",
+        "L_FUNCION": "ELIGE TU FUNCIÓN",
+        "L_FICHA": "FICHA",
+        "L_BUSCAR": "BUSCAR",
+        "L_REPARTO": "REPARTO",
+        "L_TEMPORADAS": "TEMPORADAS",
+        "L_MAS": "TAMBIÉN EN MOVIE+",
+        "L_SINOPSIS": "SINOPSIS",
+        "L_BUTACA": "UNA SOLA BUTACA",
+    }
+    out = {}
+    for name, text in texts.items():
+        img = shrink(lettering(text), 0.5)
+        # Kino caps a custom aspect at 5:1; pad wide lettering instead of stretching it.
+        need = int(img.width / 4.6) + 1
+        if img.height < need:
+            canvas = Image.new("RGBA", (img.width, need), (0, 0, 0, 0))
+            canvas.paste(img, (0, (need - img.height) // 2))
+            img = canvas
+        out[name] = img
+    return out
+
 def main() -> None:
     assets = {
         "SCRIM": vertical_scrim(),
@@ -445,6 +575,14 @@ def main() -> None:
         "PLAQUE": shrink(gold_plaque(), 0.5),
         "POSTER_FRAME": shrink(poster_frame(), 0.5),
         "POPCORN": shrink(popcorn(), 0.5),
+        "SHADE_HERO": shade_hero(412, 600),
+        "BAR_TRACK": bar_track(200, 16),
+        "BAR_FILL": bar_fill(200, 16),
+        "SLAB_GOLD": slab("gold", 340, 60),
+        "SLAB_DARK": slab("dark", 340, 60),
+        "SLAB_WHITE": slab("white", 340, 60),
+        "CORNERS": corners(80, 112),
+        **display_set(),
     }
     lines = ["// Generado por art/build_art.py. No editar a mano.", "export const ART = {"]
     for name, value in assets.items():

@@ -515,54 +515,126 @@ function episodeTarget(d, ep) {
   });
 }
 
-function posterCard(item, key) {
-  const target = targetFromItem(item);
-  const title = clean(item.title || "Movie+", 46);
-  const children = [
-    item.poster
-      ? { type: "Image", url: item.poster, positioned: FILL, h: 16, fit: "cover", alt: title, altEn: title }
-      : { type: "Image", url: ART.CINEMA_HALL, positioned: FILL, h: 16, fit: "cover", alt: title, altEn: title },
-    { type: "Image", url: ART.SCRIM_SOFT, positioned: FILL, h: 16, fit: "cover", opacity: 0.92, alt: "" },
-    {
-      type: "Column", positioned: { left: 8, right: 8, bottom: 8 }, gap: 4,
-      children: [
-        item.rating ? text("★ " + Number(item.rating).toFixed(1), "caption", { color: "primary", bold: true, maxLines: 1 }) : null,
-        text(title, "caption", { bold: true, maxLines: 2 }),
-      ].filter(Boolean),
-    },
-  ];
+const CLEAR = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEUAAACnej3aAAAAAXRSTlMAQObYZgAAAApJREFUeNpjYAAAAAIAAeUn3vwAAAAASUVORK5CYII=";
+const pct = (v) => Math.min(100, Math.round(v * 1e4) / 100) + "%";
+const place = (x, y, w, h, W, H) => ({ left: pct(x / W), top: pct(y / H), width: pct(w / W), height: pct(h / H) });
+const flow = (x, y, w, W, H) => { const { height, ...p } = place(x, y, w, 0, W, H); return p; };
+const side = (from, to, size) => size != null || (from != null && to != null);
+const boxed = (p) => !!p && side(p.left, p.right, p.width) && side(p.top, p.bottom, p.height);
+
+function pic(url, aspect, extra) {
+  const node = { type: "Image", url, fit: "cover", alt: "", altEn: "", aspect, ...(extra || {}) };
+  if (!boxed(node.positioned)) return node;
+  const { aspect: _a, w: _w, ...rest } = node;
+  return { ...rest, h: 16 };
+}
+
+function box(url, x, y, w, h, W, H, extra) {
+  const ratio = w / h;
+  const aspect = ratio > 5 || ratio < 0.2 ? undefined : w + ":" + h;
+  const fill = ratio > 5 ? { h: 16 } : ratio < 0.2 ? { w: 16 } : {};
+  return pic(url, aspect, { ...fill, positioned: place(x, y, w, h, W, H), ...(extra || {}) });
+}
+
+function scene(key, W, H, children, extra) {
   return {
-    type: "Stack", key, w: 120, h: 200, radius: "medium",
-    border: { width: 1, color: "primary" },
-    onTap: { event: "detail", arg: target },
-    children,
+    type: "Stack", key, fill: true,
+    ...(W === 412 ? { alignSelf: "center", maxWidth: { medium: 480, expanded: 480 } } : {}),
+    ...(extra || {}),
+    children: [pic(CLEAR, W + ":" + H), ...children],
   };
 }
 
-function customRail(row, index) {
-  const items = Array.isArray(row.items) ? row.items.slice(0, 10) : [];
-  const iconArt = index % 2 === 0 ? ART.CLAPPER : ART.REEL;
+const LETTER_ASPECT = {
+  L_ESTRENO: "175:39", L_HOY: "153:34", L_CARTELERA: "143:32", L_FUNCION: "174:38",
+  L_FICHA: "71:29", L_BUSCAR: "91:29", L_REPARTO: "98:29", L_TEMPORADAS: "138:31",
+  L_MAS: "197:43", L_SINOPSIS: "103:29", L_BUTACA: "179:39",
+};
+
+function letter(name, extra) {
+  return { type: "Image", url: ART[name], aspect: LETTER_ASPECT[name], fit: "contain", alt: "", ...(extra || {}) };
+}
+
+function slabButton(key, positioned, variant, label, iconName, onTap, opts) {
+  const art = variant === "white" ? ART.SLAB_WHITE : variant === "dark" ? ART.SLAB_DARK : ART.SLAB_GOLD;
+  const ink = variant === "dark" ? "primary" : "surface";
   return {
-    type: "Column", gap: 8,
+    type: "Stack", key, positioned, onTap,
+    children: [
+      pic(art, undefined, { positioned: FILL, alt: "" }),
+      {
+        type: "Row", positioned: FILL, gap: 8, align: "center", justify: "center",
+        children: [
+          iconName ? icon(iconName, { color: ink }) : null,
+          text(label, (opts && opts.style) || "h4", { bold: true, color: ink, maxLines: 1 }),
+        ].filter(Boolean),
+      },
+    ],
+  };
+}
+
+function meter(label, shown, value, x, y, W, H) {
+  const p = Math.max(0, Math.min(100, Number(value) || 0));
+  return [
+    text(label, "label", { maxLines: 1, positioned: flow(x, y, 60, W, H) }),
+    box(ART.BAR_TRACK, x + 62, y + 4, 236, 10, W, H),
+    box(ART.BAR_FILL, x + 62, y + 4, Math.max(10, 236 * p / 100), 10, W, H),
+    text(shown, "label", { bold: true, textAlign: "end", maxLines: 1, positioned: flow(x + 304, y, 76, W, H) }),
+  ];
+}
+
+function yearPct(year) {
+  const y = Number(year) || 0;
+  if (!y) return 0;
+  return Math.max(8, Math.min(100, (y - 1960) / 66 * 100));
+}
+
+function posterCard(item, key) {
+  const target = targetFromItem(item);
+  const title = clean(item.title || "Movie+", 46);
+  return {
+    type: "Stack", key, w: 120, h: 200, radius: "medium",
+    border: { width: 2, color: "primary" },
+    onTap: { event: "detail", arg: target },
+    children: [
+      item.poster
+        ? pic(item.poster, "120:200", { positioned: FILL, alt: title, altEn: title })
+        : pic(ART.CINEMA_HALL, "120:200", { positioned: FILL, alt: title, altEn: title }),
+      pic(ART.SCRIM_SOFT, undefined, { positioned: FILL, opacity: 0.92 }),
+      {
+        type: "Column", positioned: { left: 8, right: 8, bottom: 8 }, gap: 4,
+        children: [
+          item.rating ? text("★ " + Number(item.rating).toFixed(1), "caption", { color: "primary", bold: true, maxLines: 1 }) : null,
+          text(title, "caption", { bold: true, maxLines: 2 }),
+        ].filter(Boolean),
+      },
+    ],
+  };
+}
+
+const RAIL_LETTER = ["L_HOY", "L_CARTELERA", "L_TEMPORADAS", "L_HOY", "L_CARTELERA"];
+const RAIL_LINE = ["La marquesina de hoy", "Recién llegadas a la sala", "Para tu próxima función", "Lo más visto de la semana", "La función continúa"];
+
+function customRail(row, index) {
+  const items = Array.isArray(row.items) ? row.items.slice(0, 8) : [];
+  const mark = RAIL_LETTER[index % RAIL_LETTER.length];
+  return {
+    type: "Column", key: "rail-" + index, gap: 4,
     children: [
       {
-        type: "Row", gap: 12, align: "center",
+        type: "Column", padding: { left: 16, right: 16, top: 8, bottom: 0 }, gap: 4,
         children: [
-          { type: "Image", url: iconArt, w: 32, h: 32, aspect: "1:1", fit: "contain", alt: "" },
-          {
-            type: "Column", weight: 1, gap: 4,
-            children: [
-              text(clean(row.title, 60), "h4", { bold: true, maxLines: 1 }),
-              text(index === 0 ? "La marquesina de hoy" : index === 1 ? "Recién llegadas a la sala" : "Para tu próxima función", "caption", { color: "muted", maxLines: 1 }),
-            ],
-          },
-          icon("play", { color: "primary" }),
+          letter(mark, { fill: true }),
+          { type: "Row", gap: 8, align: "center", children: [
+            text(clean(row.title, 60), "label", { color: "primary", bold: true, maxLines: 1 }),
+            text("·  " + RAIL_LINE[index % RAIL_LINE.length], "caption", { color: "muted", maxLines: 1 }),
+          ] },
         ],
       },
       {
         type: "SingleChildScrollView", direction: "horizontal",
         children: [{
-          type: "Row", gap: 12,
+          type: "Row", gap: 12, padding: { left: 16, right: 16, top: 4, bottom: 8 },
           children: items.map((it, i) => posterCard(it, "p-" + index + "-" + i)),
         }],
       },
@@ -590,50 +662,72 @@ function silverButton(key, label, iconName, onTap) {
   };
 }
 
-function heroStack(item, featured, picked) {
+function heroScene(item, featured, picked, ui) {
+  const W = 412, H = 760;
   const isSeries = item.kind === "series";
   const target = targetFromItem(item);
+  const t = ui && ui.top > 0 ? Math.min(48, ui.top) : 0;
   const backdrop = item.backdrop || item.poster || "";
+  const title = clean(item.title || "Movie+", 200);
+  const rating = Number(item.rating) || 0;
   const meta = [item.year || "", isSeries ? "Serie" : "Película", "Exclusivo Movie+"].filter(Boolean).join("  ·  ");
   const thumbs = Array.isArray(featured) ? featured.slice(0, 5) : [];
   const children = [
     backdrop
-      ? { type: "Image", url: backdrop, positioned: FILL, h: 16, fit: "cover", alt: item.title || "", altEn: item.title || "" }
-      : { type: "Image", url: ART.CINEMA_HALL, positioned: FILL, h: 16, fit: "cover", alt: item.title || "", altEn: item.title || "" },
-    { type: "Image", url: ART.SCRIM, positioned: FILL, h: 16, fit: "cover", alt: "" },
-    { type: "Image", url: ART.CURTAIN_L, positioned: { top: 0, left: 0, width: 64, height: 400 }, fit: "cover", opacity: 0.95, alt: "" },
-    { type: "Image", url: ART.CURTAIN_R, positioned: { top: 0, right: 0, width: 64, height: 400 }, fit: "cover", opacity: 0.95, alt: "" },
-    { type: "Image", url: ART.PROJECTOR, positioned: { top: 40, right: 56, width: 120, height: 90 }, fit: "contain", opacity: 0.9, alt: "" },
-    { type: "Image", url: ART.SPOTLIGHT, positioned: { top: 0, left: 80, width: 240, height: 240 }, fit: "contain", opacity: 0.55, alt: "" },
+      ? box(backdrop, 0, 0, W, 560, W, H, { focus: "top", alt: title, altEn: title })
+      : box(ART.CINEMA_HALL, 0, 0, W, 560, W, H, { alt: title, altEn: title }),
+    box(ART.SHADE_HERO, 0, 0, W, 620, W, H, { fit: "cover" }),
     {
-      type: "Row", positioned: { left: 16, top: 16 }, gap: 8, align: "center",
+      type: "Row", key: "hero-top", positioned: place(16, 12 + t, 286, 44, W, H), gap: 8, align: "center",
+      children: [
+        { type: "Image", url: ART.APP_ICON, w: 40, h: 40, aspect: "1:1", fit: "contain", alt: "Movie+" },
+        { type: "Image", url: ART.WORDMARK, w: 96, h: 24, aspect: "4:1", fit: "contain", alt: "Movie+", altEn: "Movie+" },
+        { type: "Spacer", weight: 1 },
+        searchButton(),
+        refreshButton(),
+      ],
+    },
+    {
+      type: "Row", key: "hero-badges", positioned: place(16, 74 + t, 320, 32, W, H), gap: 8, align: "center",
       children: [
         badge("SALA MOVIE+", { color: "primary" }),
-        item.rating ? badge("★ " + Number(item.rating).toFixed(1), { color: "primary" }) : null,
+        rating ? badge("★ " + rating.toFixed(1), { color: "primary" }) : null,
+        badge(isSeries ? "SERIE" : "PELÍCULA", { color: "primary" }),
       ].filter(Boolean),
     },
     {
-      type: "Column", positioned: { left: 16, right: 16, bottom: 48 }, gap: 8,
-      children: [
-        text(item.title || "Movie+", "h1", { bold: true, maxLines: 2 }),
-        text(meta, "caption", { color: "primary", bold: true, maxLines: 1 }),
-        {
-          type: "Row", wrap: true, gap: 8, align: "center",
-          children: [
-            isSeries
-              ? goldButton("hero-episodes", "Ver episodios", "play", { event: "detail", arg: target })
-              : goldButton("hero-play", "Reproducir", "play", { event: "play", arg: target }),
-            silverButton("hero-info", "Ver ficha", "info", { event: "detail", arg: target }),
-          ],
-        },
-      ],
+      type: "Column", positioned: place(16, 310, W - 32, 92, W, H), justify: "end",
+      children: [text(title, title.length > 26 ? "h2" : "h1", { bold: true, maxLines: 2 })],
     },
-    { type: "Image", url: ART.SEATS, positioned: { left: 0, right: 0, bottom: 0, height: 64 }, fit: "cover", opacity: 0.9, alt: "" },
+    text(meta, "caption", { color: "primary", bold: true, maxLines: 1, positioned: flow(16, 408, W - 32, W, H) }),
+    ...meter("Nota", rating ? rating.toFixed(1) : "—", rating ? rating * 10 : 0, 16, 444, W, H),
+    ...meter("Año", item.year || "—", yearPct(item.year), 16, 472, W, H),
+    isSeries
+      ? slabButton("hero-play", place(16, 516, 232, 50, W, H), "gold", "Ver episodios", "play", { event: "detail", arg: target })
+      : slabButton("hero-play", place(16, 516, 232, 50, W, H), "gold", "Ver ahora", "play", { event: "play", arg: target }),
+    {
+      type: "Row", key: "hero-info", positioned: place(256, 516, 140, 50, W, H), align: "center", justify: "center",
+      onTap: { event: "detail", arg: target },
+      children: [text("Ver ficha", "label", { bold: true, maxLines: 1 })],
+    },
+    { type: "Column", positioned: flow(16, 560, W - 32, W, H), children: [letter("L_ESTRENO", { fill: true })] },
+    ...thumbs.map((it, i) => {
+      const active = i === picked;
+      const x = 16 + i * 76;
+      return {
+        type: "Stack", key: "hero-dot-" + i, positioned: place(x, 654, 70, 92, W, H),
+        onTap: { event: "heroPick", arg: String(i) },
+        border: { width: active ? 3 : 1, color: "primary" },
+        opacity: active ? 1 : 0.7,
+        children: [
+          it.poster
+            ? pic(it.poster, "70:92", { positioned: FILL, alt: it.title || "", altEn: it.title || "" })
+            : pic(ART.CINEMA_HALL, "70:92", { positioned: FILL, alt: "" }),
+        ],
+      };
+    }),
   ];
-  return {
-    type: "Stack", key: "mp-hero-" + String(picked || 0), h: 400, fill: true, radius: "large",
-    children,
-  };
+  return scene("mp-hero-" + String(picked || 0), W, H, children);
 }
 
 function heroPager(featured, picked) {
@@ -641,28 +735,11 @@ function heroPager(featured, picked) {
   if (!items.length) return null;
   const active = Math.max(0, Math.min(Number(picked) || 0, items.length - 1));
   return {
-    type: "Row", gap: 8, align: "center",
+    type: "Row", gap: 8, align: "center", padding: { left: 16, right: 16 },
     children: [
       { type: "Image", url: ART.TICKET, w: 48, h: 32, aspect: "3:2", fit: "contain", alt: "" },
-      {
-        type: "Row", gap: 8, align: "center",
-        children: items.map((it, i) => {
-          const selected = i === active;
-          return {
-            type: "Stack", key: "hero-dot-" + i, w: 40, h: 64, radius: "small",
-            border: { width: selected ? 2 : 1, color: "primary" },
-            opacity: selected ? 1 : 0.62,
-            onTap: { event: "heroPick", arg: String(i) },
-            children: [
-              it.poster
-                ? { type: "Image", url: it.poster, positioned: FILL, h: 16, fit: "cover", alt: it.title || "", altEn: it.title || "" }
-                : { type: "Image", url: ART.CINEMA_HALL, positioned: FILL, h: 16, fit: "cover", alt: it.title || "", altEn: it.title || "" },
-            ],
-          };
-        }),
-      },
       { type: "Spacer", weight: 1 },
-      text(String(active + 1).padStart(2, "0") + " / " + String(items.length).padStart(2, "0"), "caption", { color: "primary", bold: true }),
+      text(String(active + 1).padStart(2, "0") + " / " + String(items.length).padStart(2, "0"), "label", { color: "primary", bold: true }),
     ],
   };
 }
@@ -728,6 +805,28 @@ function rowRef(row) {
   return "";
 }
 
+function homeShell(content, ui) {
+  const top = ui && ui.top > 0 ? 48 : 0;
+  const bottom = ui && ui.bottom > 0 ? 48 : 32;
+  return {
+    type: "Scaffold",
+    immersive: true,
+    body: {
+      type: "Stack", fill: true,
+      children: [
+        { type: "Image", url: ART.CINEMA_BG, positioned: FILL, h: 16, fit: "cover", opacity: 0.55, alt: "" },
+        {
+          type: "SingleChildScrollView", positioned: FILL,
+          children: [{
+            type: "Column", padding: { left: 0, right: 0, top, bottom }, gap: 12,
+            children: content,
+          }],
+        },
+      ],
+    },
+  };
+}
+
 function mainView(state, ui) {
   if (!state.loaded) return loadingView(ui);
   const rows = Array.isArray(state.rows) ? state.rows : [];
@@ -739,59 +838,20 @@ function mainView(state, ui) {
   const rails = rows
     .filter((row) => row && Array.isArray(row.items) && row.items.length)
     .map((row, i) => customRail(row, i));
-  return cinemaShell([
-    cinemaTop(ui, null, null, [searchButton(), refreshButton()]),
-    heroStack(hero, featured, picked),
+  return homeShell([
+    heroScene(hero, featured, picked, ui),
     heroPager(featured, picked),
-    {
-      type: "Stack", key: "mp-ticket", h: 120, fill: true,
-      children: [
-        { type: "Image", url: ART.TICKET, positioned: { left: 0, top: 8, width: 120, height: 80 }, fit: "contain", alt: "Entrada Movie+", altEn: "Movie+ ticket" },
-        {
-          type: "Card", variant: "filled", radius: "large", padding: 12, fill: true,
-          positioned: { left: 96, right: 0, top: 8, height: 80 },
-          border: { width: 1, color: "primary" },
-          children: [{
-            type: "Row", gap: 12, align: "center",
-            children: [
-              {
-                type: "Column", weight: 1, gap: 4,
-                children: [
-                  text("PROYECCIÓN MOVIE+", "label", { color: "primary", bold: true }),
-                  text("Cartelera curada, copias verificadas y tu próxima función a un toque.", "caption", { color: "muted", maxLines: 2 }),
-                ],
-              },
-              icon("play", { color: "primary" }),
-            ],
-          }],
-        },
-      ],
-    },
-    {
-      type: "Stack", key: "mp-cartelera-plate", h: 64, fill: true,
-      children: [
-        { type: "Image", url: ART.PLAQUE, positioned: FILL, h: 16, fit: "cover", alt: "" },
-        {
-          type: "Row", gap: 8, align: "center", justify: "center",
-          positioned: FILL,
-          children: [icon("movie"), text("HOY EN LA SALA", "h4", { bold: true, maxLines: 1 })],
-        },
-      ],
-    },
     ...rails,
-    {
-      type: "Row", gap: 12, align: "center",
-      children: [
-        { type: "Image", url: ART.POPCORN, w: 64, h: 80, aspect: "4:5", fit: "contain", alt: "" },
-        {
-          type: "Column", weight: 1, gap: 4,
-          children: [
-            text("TODO DESDE UNA SOLA BUTACA", "label", { color: "primary", bold: true }),
-            text("Solo contenido de Movie+, sin portales ni copias externas.", "caption", { color: "muted", maxLines: 2 }),
-          ],
-        },
-      ],
-    },
+    { type: "Column", padding: { left: 16, right: 16, top: 8, bottom: 0 }, gap: 8, children: [
+      letter("L_BUTACA", { fill: true }),
+      { type: "Row", gap: 12, align: "center", children: [
+        { type: "Image", url: ART.POPCORN, w: 48, h: 64, aspect: "3:4", fit: "contain", alt: "" },
+        { type: "Column", weight: 1, gap: 4, children: [
+          text("PROYECCIÓN MOVIE+", "label", { color: "primary", bold: true }),
+          text("Solo contenido de Movie+, sin portales ni copias externas.", "caption", { color: "muted", maxLines: 2 }),
+        ] },
+      ] },
+    ] },
   ], ui);
 }
 
@@ -925,35 +985,42 @@ function searchView(state, ui) {
 }
 
 function detailHero(d) {
+  const W = 412, H = 480;
   const isSeries = d.kind === "series";
-  const children = [{
-    type: "Image",
-    url: d.backdrop || d.poster || ART.CINEMA_HALL,
-    positioned: FILL, h: 16, fit: "cover",
-    alt: d.title || "", altEn: d.title || "",
-  }];
-  if (d.backdrop || d.poster) children.push({ type: "Image", url: ART.SCRIM, positioned: FILL, h: 16, fit: "cover", alt: "" });
-  children.push({ type: "Image", url: ART.CURTAIN_L, positioned: { top: 0, left: 0, width: 64, height: 320 }, fit: "cover", opacity: 0.95, alt: "" });
-  children.push({ type: "Image", url: ART.CURTAIN_R, positioned: { top: 0, right: 0, width: 64, height: 320 }, fit: "cover", opacity: 0.95, alt: "" });
-  children.push({ type: "Image", url: ART.CLAPPER, positioned: { top: 48, right: 64, width: 80, height: 80 }, fit: "contain", opacity: 0.85, alt: "" });
-  children.push({ type: "Image", url: ART.FILM_PERF, positioned: { left: 0, right: 0, bottom: 0, height: 24 }, fit: "cover", opacity: 0.7, alt: "" });
-  children.push({
-    type: "Column", positioned: { left: 16, right: 16, bottom: 24 }, gap: 8,
-    children: [
-      {
-        type: "Row", wrap: true, gap: 8, align: "center",
-        children: [
-          badge(isSeries ? "SERIE" : "PELÍCULA", { color: "primary" }),
-          d.year ? badge(d.year, { color: "primary" }) : null,
-          d.vote && d.vote !== "0.0" ? badge("★ " + d.vote, { color: "primary" }) : null,
-        ].filter(Boolean),
-      },
-      d.logo
-        ? { type: "Image", url: d.logo, h: 64, aspect: "4:1", fit: "contain", alt: d.title || "", altEn: d.title || "" }
-        : text(d.title || "Movie+", "h1", { bold: true, maxLines: 2 }),
-    ],
-  });
-  return { type: "Stack", key: "mp-detail-hero", h: 320, fill: true, radius: "large", children };
+  const t = 12;
+  const children = [
+    box(d.backdrop || d.poster || ART.CINEMA_HALL, 0, 0, W, H, W, H, { focus: "top", alt: d.title || "", altEn: d.title || "" }),
+    box(ART.SHADE_HERO, 0, 0, W, H, W, H, { fit: "cover" }),
+    {
+      type: "Row", key: "detail-top", positioned: place(10, 6 + t, 280, 44, W, H), gap: 8, align: "center",
+      children: [backButton(), { type: "Spacer", weight: 1 }, searchButton()],
+    },
+    {
+      type: "Row", key: "detail-badges", positioned: place(16, 286, 320, 32, W, H), gap: 8, align: "center",
+      children: [
+        badge(isSeries ? "SERIE" : "PELÍCULA", { color: "primary" }),
+        d.year ? badge(d.year, { color: "primary" }) : null,
+        d.vote && d.vote !== "0.0" ? badge("★ " + d.vote, { color: "primary" }) : null,
+      ].filter(Boolean),
+    },
+    {
+      type: "Column", positioned: place(16, 324, W - 32, 70, W, H), justify: "end",
+      children: [
+        d.logo
+          ? { type: "Image", url: d.logo, h: 64, aspect: "4:1", fit: "contain", alt: d.title || "", altEn: d.title || "" }
+          : text(d.title || "Movie+", "h1", { bold: true, maxLines: 2 }),
+      ],
+    },
+    text([d.year || "", d.runtime || "", isSeries ? "Solo en Movie+" : "Exclusivo Movie+"].filter(Boolean).join("  ·  "), "caption", { color: "primary", bold: true, maxLines: 1, positioned: flow(16, 400, W - 32, W, H) }),
+    slabButton("detail-play-slab", place(16, 424, 214, 48, W, H), "gold", isSeries ? "Reproducir T" + d.activeSeason : "Reproducir", "play", { event: "play", arg: detailPlayTarget(d) }),
+    slabButton("detail-trailer-slab", place(242, 424, 150, 48, W, H), "dark", "Tráiler", "movie", { event: "trailer", arg: JSON.stringify({ tmdbId: d.tmdbId, kind: d.kind, title: d.title }) }),
+  ];
+  return scene("mp-detail-hero", W, H, children);
+}
+
+function detailPlayTarget(d) {
+  if (d.kind === "series" && d.episodes && d.episodes.length) return episodeTarget(d, d.episodes[0]);
+  return JSON.stringify({ tmdbId: d.tmdbId, kind: "movie", title: d.title, year: d.year, r: d.imdbId, durationSec: d.durationSec || 7200 });
 }
 
 function episodeCard(d, ep) {
@@ -1007,9 +1074,8 @@ function detailView(state, ui) {
     {
       type: "Row", wrap: true, gap: 8, align: "center",
       children: [
-        goldButton("detail-play", mainLabel, "play", { event: "play", arg: mainTarget }),
-        silverButton("detail-trailer", "Tráiler", "movie", { event: "trailer", arg: JSON.stringify({ tmdbId: d.tmdbId, kind: d.kind, title: d.title }) }),
         { type: "IconButton", icon: "heart", labelText: "Mi lista", labelTextEn: "My list", onPressed: { event: "fav", arg: JSON.stringify({ tmdbId: d.tmdbId, title: d.title }) } },
+        text(mainLabel + " · " + (isSeries ? "Temporada " + d.activeSeason : "Película completa"), "caption", { color: "muted", maxLines: 1 }),
       ],
     },
     {
@@ -1156,24 +1222,8 @@ function detailView(state, ui) {
 function sheetHero() {
   return [
     { type: "Image", url: ART.MARQUEE, aspect: "4:1", fit: "contain", fill: true, alt: "Movie+ Sala de Cine", altEn: "Movie+ Cinema" },
-    {
-      type: "Stack", key: "sheet-title-ticket", h: 96, fill: true,
-      children: [
-        { type: "Image", url: ART.TICKET_CARD, positioned: FILL, h: 16, fit: "cover", alt: "" },
-        {
-          type: "Row", gap: 12, align: "center", positioned: FILL,
-          padding: { left: 16, right: 16, top: 8, bottom: 8 },
-          children: [
-            icon("play", { color: "primary" }),
-            { type: "Column", weight: 1, gap: 4, children: [
-              text("Elige tu función", "h3", { bold: true }),
-              text("Copias verificadas de Movie+ · sin otros portales", "caption", { color: "primary", maxLines: 2 }),
-            ] },
-            { type: "Image", url: ART.REEL, w: 40, h: 40, aspect: "1:1", fit: "contain", alt: "" },
-          ],
-        },
-      ],
-    },
+    { type: "Column", padding: { left: 16, right: 16 }, children: [letter("L_FUNCION", { fill: true })] },
+    text("Elige tu función · copias verificadas de Movie+ · sin otros portales", "caption", { color: "primary", textAlign: "center", maxLines: 2 }),
     goldRule(),
   ];
 }

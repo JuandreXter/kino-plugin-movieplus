@@ -1,11 +1,11 @@
 {
   "id": "movieplus",
   "name": "Movie+",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "apiVersion": 40,
   "entry": "plugin.js",
   "icon": "icon.png",
-  "description": "Sala Movie+: interfaz inmersiva de cine con arte propio, cartelera ilustrada, butacas, ficha custom y copias solo de Movie+.",
+  "description": "Sala Movie+: portada a sangre con medidores, placas inclinadas, letreros editoriales y ficha custom; arte propio y copias solo de Movie+.",
   "author": "JuandreXter",
   "homepage": "https://juandrexter.dev.ar",
   "hosts": [
@@ -82,6 +82,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "65f1db638afaed9718675175dbf55ff18790509c03da16e2950b56710baeebd63cdf10f5126ddfc50ab68e76689c48bec6a2c42e45c3d094c39be1ab5cb0b60c"
+    "value": "14eb73f32a436e24a530f0ca5d81eff35754a4ce1bdea56c4df15a90eb14dd880ed796ee130e87ee9da1ebd2d18b666aae871d5ce42fd6167b4b25843d24110c"
   }
 }
