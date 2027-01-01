@@ -48,6 +48,7 @@ const ART = {
   L_MAS: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-movieplus@main/art/cdn/l_mas.png",
   L_SINOPSIS: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-movieplus@main/art/cdn/l_sinopsis.png",
   L_BUTACA: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-movieplus@main/art/cdn/l_butaca.png",
+  L_FILMOGRAFIA: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-movieplus@main/art/cdn/l_filmografia.png",
 };
 
 function proxyToken() {
@@ -74,6 +75,57 @@ async function worker(path, body) {
   } catch (_) {
     return null;
   }
+}
+
+function itemKind(it) {
+  return it && (it.kind === "series" || it.kind === "tv") ? "series" : "movie";
+}
+
+function itemTmdbId(it) {
+  const n = Number(String((it && (it.id != null ? it.id : it.tmdbId)) || "").replace(/[^0-9]/g, ""));
+  return n || 0;
+}
+
+// Consulta disponibilidad real en Movie+ (vía worker) en lotes de 32.
+// null = no se pudo comprobar; fail-open para no vaciar la sala por un error de red.
+async function availabilityMap(items) {
+  const uniq = [];
+  const seen = {};
+  for (const it of items || []) {
+    const id = itemTmdbId(it);
+    if (!id) continue;
+    const kind = itemKind(it);
+    const key = kind + ":" + id;
+    if (seen[key]) continue;
+    seen[key] = 1;
+    uniq.push({ tmdbId: id, kind });
+  }
+  if (!uniq.length) return {};
+  const chunks = [];
+  for (let i = 0; i < uniq.length; i += 32) chunks.push(uniq.slice(i, i + 32));
+  const results = await Promise.all(chunks.map((ch) => worker("/availability", { scope: SCOPE, items: ch })));
+  const out = {};
+  let anyOk = false;
+  for (const r of results) {
+    if (!r || r.ok !== true || !r.available || typeof r.available !== "object") continue;
+    anyOk = true;
+    Object.assign(out, r.available);
+  }
+  return anyOk ? out : null;
+}
+
+function filterByAvailability(map, items) {
+  if (!map) return items;
+  return items.filter((it) => {
+    const id = itemTmdbId(it);
+    if (!id) return false;
+    return map[itemKind(it) + ":" + id] !== false;
+  });
+}
+
+async function filterAvailable(items) {
+  const map = await availabilityMap(items);
+  return filterByAvailability(map, items);
 }
 
 async function tmdb(path, params) {
@@ -224,6 +276,7 @@ async function detail(tmdbId, kind, season) {
     overview: clean(info.overview, 1400),
     director: clean(((credits.crew || []).find((c) => c.job === "Director") || {}).name || "", 120),
     cast: (credits.cast || []).slice(0, 12).map((c) => ({
+      id: Number(c.id) || 0,
       name: clean(c.name, 80),
       role: clean(c.character, 80),
       photo: c.profile_path ? IMG + "w185" + c.profile_path : "",
@@ -231,7 +284,7 @@ async function detail(tmdbId, kind, season) {
     seasons,
     activeSeason: active,
     episodes,
-    similar: (recs.results || []).slice(0, 14).map((t) => toItem(t, series ? "series" : "movie")),
+    similar: await filterAvailable((recs.results || []).slice(0, 14).map((t) => toItem(t, series ? "series" : "movie"))),
   };
 }
 
@@ -243,13 +296,17 @@ export async function home() {
     tmdb("/movie/now_playing"),
     tmdb("/movie/top_rated"),
   ]);
-  const rows = [
+  let rows = [
     { id: "mp-trending", title: "Tendencias", items: (trending.results || []).slice(0, 20).map((t) => toItem(t)) },
     { id: "mp-now", title: "En cartelera", items: (now.results || []).slice(0, 20).map((t) => toItem(t, "movie")) },
     { id: "mp-movies", title: "Películas", items: (movies.results || []).slice(0, 20).map((t) => toItem(t, "movie")) },
     { id: "mp-series", title: "Series", items: (series.results || []).slice(0, 20).map((t) => toItem(t, "series")) },
     { id: "mp-top", title: "Mejor valoradas", items: (top.results || []).slice(0, 20).map((t) => toItem(t, "movie")) },
   ].filter((r) => r.items.length);
+  // Solo títulos con copias reales en Movie+: nada sin copias en hero, filas ni destacados.
+  const all = rows.flatMap((r) => r.items);
+  const map = await availabilityMap(all);
+  if (map) rows = rows.map((r) => ({ ...r, items: filterByAvailability(map, r.items) })).filter((r) => r.items.length);
   return rows;
 }
 
@@ -275,12 +332,11 @@ export async function search({ q } = {}) {
   const query = clean(q, 120);
   if (!query) return { items: [] };
   const data = await tmdb("/search/multi", { query, include_adult: false });
-  return {
-    items: (data.results || [])
-      .filter((t) => t.media_type === "movie" || t.media_type === "tv")
-      .slice(0, 40)
-      .map((t) => toItem(t)),
-  };
+  const items = (data.results || [])
+    .filter((t) => t.media_type === "movie" || t.media_type === "tv")
+    .slice(0, 40)
+    .map((t) => toItem(t));
+  return { items: await filterAvailable(items) };
 }
 
 export async function browse(ref = "{}", cursor = null) {
@@ -592,8 +648,157 @@ function scene(key, W, H, children, extra) {
 const LETTER_ASPECT = {
   L_ESTRENO: "9:2", L_HOY: "9:2", L_CARTELERA: "9:2", L_FUNCION: "9:2",
   L_FICHA: "9:2", L_BUSCAR: "9:2", L_REPARTO: "9:2", L_TEMPORADAS: "9:2",
-  L_MAS: "9:2", L_SINOPSIS: "9:2", L_BUTACA: "9:2",
+  L_MAS: "9:2", L_SINOPSIS: "9:2", L_BUTACA: "9:2", L_FILMOGRAFIA: "9:2",
 };
+
+function filmCard(item, index) {
+  const target = JSON.stringify({
+    tmdbId: item.id, kind: item.kind === "series" ? "series" : "movie",
+    title: item.title || "", year: item.year || "",
+  });
+  const title = clean(item.title || "Movie+", 90);
+  return {
+    type: "Card", key: "film-" + item.kind + "-" + item.id + "-" + index,
+    variant: "filled", radius: "large", padding: 8, fill: true,
+    border: { width: 1, color: "primary" },
+    onTap: { event: "detail", arg: target },
+    children: [{
+      type: "Row", gap: 12, align: "center",
+      children: [
+        item.poster
+          ? { type: "Image", url: item.poster, w: 64, h: 96, aspect: "2:3", fit: "cover", alt: title, altEn: title }
+          : iconTile("movie", { w: 64, h: 96, radius: "medium" }),
+        {
+          type: "Column", weight: 1, gap: 4,
+          children: [
+            text(title, "h4", { bold: true, maxLines: 2 }),
+            {
+              type: "Row", wrap: true, gap: 8, align: "center",
+              children: [
+                badge(item.kind === "series" ? "Serie" : "Película", { color: "primary" }),
+                item.year ? text(item.year, "caption", { color: "muted" }) : null,
+                item.rating ? text("★ " + Number(item.rating).toFixed(1), "caption", { color: "primary", bold: true }) : null,
+              ].filter(Boolean),
+            },
+            item.role ? text(item.role, "caption", { color: "muted", maxLines: 2 }) : null,
+          ].filter(Boolean),
+        },
+        icon("play", { color: "primary" }),
+      ],
+    }],
+  };
+}
+
+function personView(state, ui) {
+  const p = state.person;
+  if (!p) return loadingView(ui);
+  const filter = state.personFilter === "movie" || state.personFilter === "series" ? state.personFilter : "todo";
+  const limit = Math.max(12, Math.min(Number(state.personLimit) || 18, 48));
+  const all = Array.isArray(p.items) ? p.items : [];
+  const list = filter === "todo" ? all : all.filter((it) => it.kind === filter);
+  const shown = list.slice(0, limit);
+  const initials = clean(p.name, 2).toUpperCase();
+  const W = 412, H = 430;
+  const t = 12;
+  const meta = [
+    p.knownFor ? "Conocido por: " + p.knownFor : "",
+    p.items && p.items.length ? p.items.length + " títulos" : "",
+  ].filter(Boolean).join("  ·  ");
+  const hero = scene("mp-person-hero", W, H, [
+    box(p.backdrop || ART.CINEMA_HALL, 0, 0, W, 360, W, H, { focus: "top", alt: p.name || "", altEn: p.name || "" }),
+    box(ART.SHADE_HERO, 0, 0, W, H, W, H, { fit: "cover" }),
+    {
+      type: "Row", key: "person-top", positioned: place(10, 6 + t, 280, 44, W, H), gap: 8, align: "center",
+      children: [backButton(), { type: "Spacer", weight: 1 }, searchButton()],
+    },
+    {
+      type: "Row", key: "person-badges", positioned: place(16, 190, W - 32, 30, W, H), gap: 8, align: "center",
+      children: [
+        badge("FILMOGRAFÍA", { color: "primary" }),
+        badge(p.knownFor || "REPARTO", { color: "primary" }),
+        badge(initials, { color: "primary" }),
+      ],
+    },
+    {
+      type: "Row", key: "person-avatar", positioned: place(16, 232, 96, 96, W, H), align: "center",
+      children: [
+        p.photo
+          ? { type: "CircleAvatar", image: p.photo, radius: 44, labelText: p.name || "" }
+          : { type: "CircleAvatar", text: initials.slice(0, 1), radius: 44, labelText: p.name || "" },
+      ],
+    },
+    {
+      type: "Column", positioned: place(120, 262, W - 136, 66, W, H), justify: "end",
+      children: [text(p.name || "Actor", "h1", { bold: true, maxLines: 2 })],
+    },
+    text(meta, "caption", { color: "primary", bold: true, maxLines: 2, positioned: flow(16, 340, W - 32, W, H) }),
+    {
+      type: "Row", key: "person-foot", positioned: place(16, 380, W - 32, 32, W, H), gap: 8, align: "center",
+      children: [
+        { type: "Image", url: ART.CLAPPER, w: 32, h: 32, aspect: "1:1", fit: "contain", alt: "" },
+        text("Toca una película o serie para abrir su ficha", "caption", { color: "muted", maxLines: 2 }),
+      ],
+    },
+  ]);
+  const facts = [
+    p.birthday ? { type: "Row", gap: 8, align: "center", children: [icon("calendar", { color: "primary" }), text("Nacimiento", "caption", { color: "muted" }), text(p.birthday, "p", { bold: true, maxLines: 1 })] } : null,
+    p.place ? { type: "Row", gap: 8, align: "center", children: [icon("language", { color: "primary" }), text("Origen", "caption", { color: "muted" }), text(p.place, "p", { bold: true, maxLines: 2 })] } : null,
+    p.knownFor ? { type: "Row", gap: 8, align: "center", children: [icon("person", { color: "primary" }), text("Departamento", "caption", { color: "muted" }), text(p.knownFor, "p", { bold: true, maxLines: 1 })] } : null,
+  ].filter(Boolean);
+  const filterButton = (key, label) => ({
+    type: "Button",
+    variant: filter === key ? "primary" : "secondary",
+    labelText: label,
+    labelTextEn: label,
+    onPressed: { event: "personFilter", arg: key },
+  });
+  const children = [
+    hero,
+    { type: "Column", padding: { left: 16, right: 16 }, children: [letter("L_FILMOGRAFIA", { fill: true })] },
+    facts.length ? {
+      type: "Card", variant: "filled", radius: "large", padding: 12, fill: true,
+      border: { width: 1, color: "primary" },
+      children: [{ type: "Column", gap: 8, children: facts }],
+    } : null,
+    p.biography ? {
+      type: "Card", variant: "outlined", radius: "large", padding: 12, fill: true,
+      border: { width: 1, color: "primary" },
+      children: [{ type: "Column", gap: 8, children: [
+        { type: "Row", gap: 8, align: "center", children: [icon("info", { color: "primary" }), text("Sobre " + clean(p.name, 60), "label", { color: "primary", bold: true })] },
+        text(p.biography, "caption", { color: "muted", maxLines: 4 }),
+      ] }],
+    } : null,
+    goldRule(),
+    {
+      type: "Row", wrap: true, gap: 8, align: "center",
+      children: [filterButton("todo", "Todo"), filterButton("movie", "Películas"), filterButton("series", "Series")],
+    },
+    {
+      type: "Row", gap: 8, align: "center",
+      children: [
+        text(list.length + (list.length === 1 ? " título" : " títulos") + " en la filmografía", "label", { color: "primary", bold: true, maxLines: 2 }),
+        { type: "Image", url: ART.GOLD_RULE, aspect: "5:1", fit: "contain", weight: 1, opacity: 0.8, alt: "" },
+      ],
+    },
+    ...(shown.length
+      ? shown.map((it, i) => filmCard(it, i))
+      : [{
+          type: "Card", variant: "outlined", radius: "large", padding: 24, fill: true,
+          children: [{ type: "Column", gap: 8, align: "center", children: [
+            icon("movie", { color: "primary" }),
+            text("Sin títulos en este filtro.", "h4", { bold: true, textAlign: "center" }),
+            text("Prueba con otro filtro de la filmografía.", "caption", { color: "muted", textAlign: "center" }),
+          ] }],
+        }]),
+    list.length > shown.length ? {
+      type: "Button", variant: "primary", icon: "refresh",
+      labelText: "Mostrar más (" + (list.length - shown.length) + ")",
+      labelTextEn: "Show more (" + (list.length - shown.length) + ")",
+      onPressed: { event: "personMore" },
+    } : null,
+  ].filter(Boolean);
+  return cinemaShell(children, ui);
+}
 
 function letter(name, extra) {
   return { type: "Image", url: ART[name], aspect: LETTER_ASPECT[name], fit: "contain", alt: "", ...(extra || {}) };
@@ -1228,14 +1433,19 @@ function detailView(state, ui) {
           type: "SingleChildScrollView", direction: "horizontal",
           children: [{
             type: "Row", gap: 12,
-            children: d.cast.slice(0, 12).map((c) => ({
-              type: "Column", w: 80, gap: 4, align: "center",
+            children: d.cast.slice(0, 12).map((c, i) => ({
+              type: "Column", key: "cast-" + (c.id || i), w: 80, gap: 4, align: "center",
+              onTap: c.id ? { event: "person", arg: JSON.stringify({ id: c.id, name: c.name, photo: c.photo }) } : undefined,
               children: [
                 c.photo
                   ? { type: "CircleAvatar", image: c.photo, radius: 30, labelText: c.name }
                   : { type: "CircleAvatar", text: (c.name || "?").slice(0, 1), radius: 30, labelText: c.name },
                 text(c.name, "caption", { maxLines: 2, bold: true, textAlign: "center" }),
                 c.role ? text(c.role, "caption", { color: "muted", maxLines: 2, textAlign: "center" }) : null,
+                c.id ? { type: "Row", gap: 4, align: "center", justify: "center", children: [
+                  icon("movie", { color: "primary" }),
+                  text("Filmografía", "caption", { color: "primary", bold: true, maxLines: 1 }),
+                ] } : null,
               ].filter(Boolean),
             })),
           }],
@@ -1430,6 +1640,7 @@ export async function screen(ctx = {}) {
   const ui = { top: Number(insets.top) || 0, bottom: Number(insets.bottom) || 0 };
   if (route.name === "detail" && state.detail) return detailView(state, ui);
   if (route.name === "search") return searchView(state, ui);
+  if (route.name === "person" && state.person) return personView(state, ui);
   return mainView(state, ui);
 }
 
@@ -1471,6 +1682,67 @@ export async function screenEvent({ name, arg, value, state = {}, route = {} } =
     return { state: { detail: d, expanded: false }, route: { push: "detail" } };
   }
   if (name === "toggleMore") return { state: { expanded: !state.expanded } };
+  if (name === "person") {
+    const a = parseRef(arg);
+    const id = Number(a.id) || 0;
+    if (!id) return { toast: "Actor no disponible" };
+    const [info, credits] = await Promise.all([
+      tmdb("/person/" + id),
+      tmdb("/person/" + id + "/combined_credits"),
+    ]);
+    const seen = {};
+    const raw = [];
+    const add = (c) => {
+      const kind = c.media_type === "tv" ? "series" : c.media_type === "movie" ? "movie" : "";
+      const mediaId = Number(c.id) || 0;
+      if (!kind || !mediaId) return;
+      const key = kind + "-" + mediaId;
+      if (seen[key]) return;
+      seen[key] = 1;
+      raw.push({
+        id: mediaId,
+        kind,
+        title: clean(c.title || c.name, 120),
+        year: String((c.release_date || c.first_air_date || "").slice(0, 4)),
+        poster: c.poster_path ? IMG + "w342" + c.poster_path : "",
+        backdrop: c.backdrop_path ? IMG + "w780" + c.backdrop_path : "",
+        rating: Number(c.vote_average) || 0,
+        role: clean(c.character || c.job || "", 60),
+        popularity: Number(c.popularity) || 0,
+      });
+    };
+    (credits.cast || []).forEach(add);
+    (credits.crew || []).forEach(add);
+    raw.sort((x, y) => (y.popularity - x.popularity) || (Number(y.year || 0) - Number(x.year || 0)));
+    const all = raw.filter((it) => it.title).slice(0, 64);
+    const candidates = all.map((it) => ({
+      id: it.id, kind: it.kind, title: it.title, year: it.year,
+      poster: it.poster, rating: it.rating, role: it.role,
+    }));
+    const items = (await filterAvailable(candidates)).slice(0, 48);
+    const backdrop = (all.find((it) => it.backdrop) || {}).backdrop || "";
+    const person = {
+      id,
+      name: clean(info.name || a.name, 120),
+      photo: info.profile_path ? IMG + "w300" + info.profile_path : clean(a.photo, 300),
+      knownFor: clean(info.known_for_department, 40),
+      birthday: clean(info.birthday, 40),
+      place: clean(info.place_of_birth, 100),
+      biography: clean(info.biography, 320),
+      backdrop,
+      items,
+    };
+    if (!items.length) return { toast: "Sin filmografía disponible para este actor" };
+    return { state: { person, personFilter: "todo", personLimit: 18 }, route: { push: "person" } };
+  }
+  if (name === "personFilter") {
+    const f = arg === "movie" || arg === "series" ? arg : "todo";
+    return { state: { personFilter: f, personLimit: 18 } };
+  }
+  if (name === "personMore") {
+    const cur = Math.max(12, Math.min(Number(state.personLimit) || 18, 48));
+    return { state: { personLimit: Math.min(48, cur + 12) } };
+  }
   if (name === "season") {
     const d = state.detail;
     if (!d || !d.tmdbId) return null;

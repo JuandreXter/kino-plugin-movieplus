@@ -43,4 +43,5 @@ export const ART = {
   L_MAS: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-movieplus@main/art/cdn/l_mas.png",
   L_SINOPSIS: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-movieplus@main/art/cdn/l_sinopsis.png",
   L_BUTACA: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-movieplus@main/art/cdn/l_butaca.png",
+  L_FILMOGRAFIA: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-movieplus@main/art/cdn/l_filmografia.png",
 };

@@ -541,6 +541,7 @@ def display_set() -> dict:
         "L_MAS": "TAMBIÉN EN MOVIE+",
         "L_SINOPSIS": "SINOPSIS",
         "L_BUTACA": "UNA SOLA BUTACA",
+        "L_FILMOGRAFIA": "FILMOGRAFÍA",
     }
     out = {}
     for name, text in texts.items():

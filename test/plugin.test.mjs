@@ -24,13 +24,23 @@ const COPIES = {
   }],
 };
 
-async function makePlugin(tmdbFixture, copies = COPIES) {
+async function makePlugin(tmdbFixture, copies = COPIES, hidden = null) {
   const calls = [];
   const fetchImpl = async (url, opts) => {
     const target = String(url || "");
-    calls.push({ url: target, body: opts && opts.body ? JSON.parse(opts.body) : null });
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    calls.push({ url: target, body });
     if (target.includes("/v2/copies")) {
       return new Response(JSON.stringify(copies), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    if (hidden && target.includes("/v2/availability")) {
+      const available = {};
+      for (const it of (body && body.items) || []) {
+        available[it.kind + ":" + it.tmdbId] = !hidden.includes(it.kind + ":" + it.tmdbId);
+      }
+      return new Response(JSON.stringify({ ok: true, available }), {
         status: 200, headers: { "content-type": "application/json" },
       });
     }
@@ -105,6 +115,85 @@ test("detail dibuja hero con backdrop, logo, Reproducir y Reparto", async () => 
   assert.ok(dump.includes("Ciencia ficción"));
   assert.equal(dump.includes('"go":{"title"'), false);
   assert.ok(dump.length < 60000, "árbol demasiado grande: " + dump.length);
+});
+
+test("actor en la ficha abre su filmografía y filtra películas o series", async () => {
+  const fixture = {
+    "/movie/438631": {
+      id: 438631, title: "Dune", vote_average: 8.1, release_date: "2021-10-22", runtime: 155,
+      backdrop_path: "/dune-back.jpg", overview: "Paul Atreides viaja al planeta más peligroso del universo.",
+      genres: [{ name: "Ciencia ficción" }],
+    },
+    "/movie/438631/credits": {
+      crew: [{ job: "Director", name: "Denis Villeneuve" }],
+      cast: [{ id: 1190668, name: "Timothée Chalamet", character: "Paul", profile_path: "/tim.jpg" }],
+    },
+    "/movie/438631/images": { logos: [] },
+    "/movie/438631/external_ids": { imdb_id: "tt1160419" },
+    "/movie/438631/recommendations": { results: [] },
+    "/person/1190668": {
+      id: 1190668, name: "Timothée Chalamet", known_for_department: "Acting",
+      birthday: "1995-12-27", place_of_birth: "Nueva York, Estados Unidos",
+      biography: "Actor estadounidense.", profile_path: "/tim-profile.jpg",
+    },
+    "/person/1190668/combined_credits": {
+      cast: [
+        { id: 438631, media_type: "movie", title: "Dune", release_date: "2021-10-22", poster_path: "/dune-p.jpg", backdrop_path: "/dune-b.jpg", vote_average: 8.1, character: "Paul Atreides", popularity: 122.3 },
+        { id: 13161, media_type: "tv", name: "Homeland", first_air_date: "2011-10-02", poster_path: "/home.jpg", vote_average: 7.6, character: "Finn Walden", popularity: 88.1 },
+        { id: 438631, media_type: "movie", title: "Dune", release_date: "2021-10-22", popularity: 10 },
+        { id: 224377, media_type: "movie", title: "Wonka", release_date: "2023-12-08", poster_path: "/wonka.jpg", vote_average: 7.2, character: "Willy Wonka", popularity: 70.5 },
+      ],
+      crew: [],
+    },
+  };
+  const { plugin } = await makePlugin(fixture);
+  const detailEv = await plugin.screenEvent({ name: "detail", arg: JSON.stringify({ tmdbId: 438631, kind: "movie" }) });
+  const detailTree = JSON.stringify(await plugin.screen({ state: detailEv.state, route: { name: "detail" } }));
+  assert.ok(detailTree.includes('"event":"person"'));
+  assert.ok(detailTree.includes("Filmografía"));
+  const personEv = await plugin.screenEvent({ name: "person", arg: JSON.stringify({ id: 1190668, name: "Timothée Chalamet" }), state: detailEv.state });
+  assert.equal(personEv.route.push, "person");
+  assert.equal(personEv.state.person.items.length, 3);
+  const tree = JSON.stringify(await plugin.screen({ state: personEv.state, route: { name: "person" } }));
+  assert.ok(tree.includes("Timothée Chalamet"));
+  assert.ok(tree.includes("Dune"));
+  assert.ok(tree.includes("Wonka"));
+  assert.ok(tree.includes("Homeland"));
+  assert.ok(tree.includes("Nueva York"));
+  const filtered = await plugin.screenEvent({ name: "personFilter", arg: "movie", state: personEv.state });
+  const fTree = JSON.stringify(await plugin.screen({ state: { ...personEv.state, ...filtered.state }, route: { name: "person" } }));
+  assert.ok(fTree.includes("Wonka"));
+  assert.equal(fTree.includes("Homeland"), false);
+  assert.ok(Buffer.byteLength(JSON.stringify(personEv.state), "utf8") < 65536);
+});
+
+test("home, hero y búsqueda ocultan títulos sin copias disponibles", async () => {
+  const movie = (id, title) => ({ id, media_type: "movie", title, poster_path: "/" + id + ".jpg", backdrop_path: "/" + id + "-b.jpg", release_date: "2020-01-01" });
+  const tv = (id, name) => ({ id, media_type: "tv", name, poster_path: "/" + id + ".jpg", backdrop_path: "/" + id + "-b.jpg", first_air_date: "2020-01-01" });
+  const fixture = {
+    "/trending/all/week": { results: [movie(438631, "Dune"), movie(603, "Matrix")] },
+    "/movie/popular": { results: [movie(438631, "Dune"), movie(603, "Matrix")] },
+    "/tv/popular": { results: [tv(1399, "Juego de Tronos"), tv(100, "Sin Copia")] },
+    "/movie/now_playing": { results: [movie(438631, "Dune")] },
+    "/movie/top_rated": { results: [movie(603, "Matrix")] },
+    "/search/multi": { results: [movie(438631, "Dune"), movie(603, "Matrix"), tv(1399, "Juego de Tronos")] },
+  };
+  const hidden = ["movie:438631", "series:100"];
+  const { plugin } = await makePlugin(fixture, COPIES, hidden);
+  const rows = await plugin.home();
+  const dump = JSON.stringify(rows);
+  assert.equal(dump.includes("Dune"), false, "Dune no tiene copias y no debe aparecer en home");
+  assert.equal(dump.includes("Sin Copia"), false, "la serie sin copias no debe aparecer");
+  assert.ok(dump.includes("Matrix"));
+  assert.ok(dump.includes("Juego de Tronos"));
+  const ev = await plugin.screenEvent({ name: "open", state: {}, route: { name: "main" } });
+  assert.equal(ev.state.hero.title, "Matrix");
+  assert.equal(JSON.stringify(ev.state.rows).includes("Dune"), false);
+  const s = await plugin.search({ q: "dune" });
+  assert.equal(JSON.stringify(s).includes("Dune"), false);
+  assert.ok(JSON.stringify(s).includes("Matrix"));
+  const tr = await plugin.screen({ state: ev.state, route: { name: "main" } });
+  assert.equal(JSON.stringify(tr).includes("Dune"), false);
 });
 
 test("serie: temporada carga episodios y episodio resuelve aislado", async () => {
