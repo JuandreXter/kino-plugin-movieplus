@@ -546,9 +546,9 @@ function scene(key, W, H, children, extra) {
 }
 
 const LETTER_ASPECT = {
-  L_ESTRENO: "175:39", L_HOY: "153:34", L_CARTELERA: "143:32", L_FUNCION: "174:38",
-  L_FICHA: "71:29", L_BUSCAR: "91:29", L_REPARTO: "98:29", L_TEMPORADAS: "138:31",
-  L_MAS: "197:43", L_SINOPSIS: "103:29", L_BUTACA: "179:39",
+  L_ESTRENO: "9:2", L_HOY: "9:2", L_CARTELERA: "9:2", L_FUNCION: "9:2",
+  L_FICHA: "9:2", L_BUSCAR: "9:2", L_REPARTO: "9:2", L_TEMPORADAS: "9:2",
+  L_MAS: "9:2", L_SINOPSIS: "9:2", L_BUTACA: "9:2",
 };
 
 function letter(name, extra) {
@@ -557,7 +557,8 @@ function letter(name, extra) {
 
 function slabButton(key, positioned, variant, label, iconName, onTap, opts) {
   const art = variant === "white" ? ART.SLAB_WHITE : variant === "dark" ? ART.SLAB_DARK : ART.SLAB_GOLD;
-  const ink = variant === "dark" ? "primary" : "surface";
+  // Placas rojas/crema llevan tinta clara por defecto; la placa oscura usa el acento rojo.
+  const ink = variant === "dark" ? { color: "primary" } : {};
   return {
     type: "Stack", key, positioned, onTap,
     children: [
@@ -565,8 +566,8 @@ function slabButton(key, positioned, variant, label, iconName, onTap, opts) {
       {
         type: "Row", positioned: FILL, gap: 8, align: "center", justify: "center",
         children: [
-          iconName ? icon(iconName, { color: ink }) : null,
-          text(label, (opts && opts.style) || "h4", { bold: true, color: ink, maxLines: 1 }),
+          iconName ? icon(iconName, ink) : null,
+          text(label, (opts && opts.style) || "h4", { bold: true, maxLines: 1, ...ink }),
         ].filter(Boolean),
       },
     ],

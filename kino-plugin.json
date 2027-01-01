@@ -1,7 +1,7 @@
 {
   "id": "movieplus",
   "name": "Movie+",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "apiVersion": 40,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -9,7 +9,8 @@
   "author": "JuandreXter",
   "homepage": "https://juandrexter.dev.ar",
   "hosts": [
-    "juandrexter.dev.ar"
+    "juandrexter.dev.ar",
+    "cdn.jsdelivr.net"
   ],
   "fetchHosts": "any",
   "streamHosts": "any",
@@ -27,13 +28,13 @@
     "movies",
     "series"
   ],
-  "color": "#E8B04A",
+  "color": "#BE1230",
   "theme": {
-    "accent": "#E8B04A",
-    "onAccent": "#07070B",
-    "background": "#07070B",
-    "surface": "#12131A",
-    "highlight": "#F5F2EA"
+    "accent": "#BE1230",
+    "onAccent": "#FFF4EC",
+    "background": "#040203",
+    "surface": "#17070B",
+    "highlight": "#F5EDE4"
   },
   "screen": {
     "label": "Movie+",
@@ -82,6 +83,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "14eb73f32a436e24a530f0ca5d81eff35754a4ce1bdea56c4df15a90eb14dd880ed796ee130e87ee9da1ebd2d18b666aae871d5ce42fd6167b4b25843d24110c"
+    "value": "47d21b668bfa976f6e69cbd349c92e7f002f1100719f31bb23347de516c38aacf0c98bbf3ca70cff559d1fddc43c6682a453ebccee4c02417fb59a812a616009"
   }
 }
