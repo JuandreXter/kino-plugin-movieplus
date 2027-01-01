@@ -151,6 +151,19 @@ test("play pide copias al worker con scope movieplus y abre hoja temática", asy
   assert.equal(dump.includes("TeleLatino"), false);
 });
 
+test("sin copia reproducible muestra aviso claro y no ofrece reproducir", async () => {
+  const { plugin } = await makePlugin({}, { title: "Copias disponibles", items: [], noPlayable: true });
+  const res = await plugin.screenEvent({
+    name: "play",
+    arg: JSON.stringify({ tmdbId: 224377, kind: "episode", title: "Harry Potter", season: 1, episode: 1, durationSec: 3600 }),
+  });
+  assert.ok(res.sheet, "sin sheet: " + JSON.stringify(res));
+  const dump = JSON.stringify(res.sheet.body);
+  assert.ok(dump.includes("Movie+ no tiene una copia reproducible para este título"));
+  assert.equal(dump.includes("Automático"), false);
+  assert.equal(dump.includes("copy-auto"), false);
+});
+
 test("pick lanza go.play con ref movieplus y kind episodio", async () => {
   const { plugin } = await makePlugin({});
   const res = await plugin.screenEvent({

@@ -1,4 +1,4 @@
-// Movie+ — Sala Movie+. Solo catálogo TMDB y resolución aislada suite:movieplus.
+// Sala Movie+ — catálogo TMDB, ficha propia y copias aisladas a suite:movieplus.
 const IMG = "https://image.tmdb.org/t/p/";
 const API = "https://juandrexter.dev.ar/jrle/v1/v2";
 const PROTOCOL = "juanresolve-local";
@@ -23,7 +23,7 @@ async function worker(path, body) {
       method: "POST",
       headers,
       body: JSON.stringify(body || {}),
-      timeoutMs: 9000,
+      timeoutMs: 12000,
     });
     if (!res || !res.ok) return null;
     return res.json();
@@ -85,6 +85,7 @@ function toItem(t, fallbackKind) {
     year: String((t.release_date || t.first_air_date || "").slice(0, 4)),
     rating: Number(t.vote_average) || 0,
     ref: JSON.stringify({ v: 1, tmdbId: id, kind, scope: SCOPE, copyId: COPY, alt: [] }),
+    open: { screen: { args: { tmdbId: id, kind } } },
   };
 }
 
@@ -315,16 +316,6 @@ function backButton() {
   };
 }
 
-function closeButton() {
-  return {
-    type: "IconButton",
-    icon: "close",
-    labelText: "Cerrar",
-    labelTextEn: "Close",
-    onPressed: { close: true },
-  };
-}
-
 function searchButton() {
   return {
     type: "IconButton",
@@ -335,12 +326,24 @@ function searchButton() {
   };
 }
 
+function refreshButton() {
+  return {
+    type: "IconButton",
+    icon: "refresh",
+    labelText: "Actualizar",
+    labelTextEn: "Refresh",
+    onPressed: { event: "refresh" },
+  };
+}
+
 function appBar(title, leading, actions) {
   return {
     type: "AppBar",
     title,
-    titleEn: title,
+    titleEn: typeof title === "string" ? title : undefined,
     dense: true,
+    backgroundColor: "surface",
+    divider: false,
     leading,
     actions: actions || [],
   };
@@ -350,223 +353,93 @@ function marqueeTitle() {
   return {
     type: "Row",
     gap: 8,
-    style: { mainAxisAlignment: "start", crossAxisAlignment: "center" },
+    align: "center",
     children: [
-      { type: "Image", url: ART.APP_ICON, width: 32, height: 32, aspect: "1:1", fit: "contain", alt: "Movie+" },
-      { type: "Text", text: "Movie+", textEn: "Movie+", style: "h3", bold: true },
+      { type: "Image", url: ART.APP_ICON, w: 32, h: 32, aspect: "1:1", fit: "contain", alt: "Movie+" },
+      { type: "Image", url: ART.WORDMARK, w: 120, h: 32, aspect: "4:1", fit: "contain", alt: "Movie+", altEn: "Movie+" },
     ],
   };
 }
 
-function heroStack(item) {
-  const target = JSON.stringify({
-    tmdbId: Number(String(item.id || "").replace("tmdb-", "")) || 0,
-    kind: item.kind || "movie",
+function goldRule() {
+  return { type: "Image", url: ART.GOLD_RULE, aspect: "5:1", fit: "contain", fill: true, opacity: 0.9, alt: "" };
+}
+
+function filmStrip(extra) {
+  return { type: "Image", url: ART.FILM_PERF, aspect: "5:1", fit: "cover", fill: true, opacity: 0.72, alt: "", ...(extra || {}) };
+}
+
+function scrim(extra) {
+  return {
+    type: "Image", url: ART.SCRIM, positioned: { top: 0, left: 0, right: 0, bottom: 0 },
+    fit: "cover", alt: "", ...(extra || {}),
+  };
+}
+
+function sectionHead(iconName, title, subtitle) {
+  return {
+    type: "Row", gap: 12, align: "center",
+    children: [
+      iconTile(iconName, { w: 40, h: 40 }),
+      {
+        type: "Column", weight: 1, gap: 0,
+        children: [
+          text(title, "h4", { bold: true, maxLines: 1 }),
+          subtitle ? text(subtitle, "caption", { color: "muted", maxLines: 1 }) : null,
+        ].filter(Boolean),
+      },
+    ],
+  };
+}
+
+function icon(name, extra) {
+  return { type: "Icon", name, ...(extra || {}) };
+}
+
+function text(value, style, extra) {
+  const s = String(value == null ? "" : value);
+  return { type: "Text", text: s, textEn: s, style: style || "p", ...(extra || {}) };
+}
+
+function badge(value, extra) {
+  const s = String(value == null ? "" : value);
+  const { background, ...rest } = extra || {};
+  return { type: "Badge", text: s, textEn: s, ...rest };
+}
+
+function iconTile(name, extra) {
+  return {
+    type: "Column",
+    w: 40,
+    h: 40,
+    align: "center",
+    justify: "center",
+    radius: "full",
+    background: "surfaceVariant",
+    children: [icon(name, { color: "primary" })],
+    ...(extra || {}),
+  };
+}
+
+function targetFromItem(item) {
+  const o = parseRef(item && item.ref);
+  return JSON.stringify({
+    tmdbId: Number(o.tmdbId || String(item.id || "").replace("tmdb-", "")) || 0,
+    kind: item.kind === "series" ? "series" : "movie",
     title: item.title || "",
     year: item.year || "",
     backdrop: item.backdrop || "",
   });
-  const children = [
-    { type: "Image", url: item.backdrop || item.poster, aspect: "16:9", fit: "cover", alt: item.title || "", altEn: item.title || "" },
-  ];
-  if (item.backdrop) {
-    children.push({
-      type: "Image",
-      url: ART.SCRIM,
-      positioned: { top: 0, left: 0, right: 0, bottom: 0 },
-      fit: "cover",
-      alt: "",
-    });
-  }
-  children.push({
-    type: "Column",
-    positioned: { left: 16, right: 16, bottom: 16 },
-    gap: 4,
-    children: [
-      { type: "Text", text: clean(item.title, 120), textEn: clean(item.title, 120), style: "h2", bold: true, maxLines: 2 },
-      {
-        type: "Text",
-        text: [item.year, item.rating ? "★ " + Number(item.rating).toFixed(1) : "", "Solo en Movie+"].filter(Boolean).join(" · "),
-        style: "caption",
-        color: "primary",
-        maxLines: 1,
-      },
-      {
-        type: "Row",
-        wrap: true,
-        gap: 8,
-        style: { padding: { top: 8 } },
-        children: [
-          {
-            type: "ElevatedButton",
-            labelText: "Reproducir",
-            labelTextEn: "Play",
-            icon: "play_arrow",
-            onPressed: { event: "play", arg: target },
-          },
-          {
-            type: "Button",
-            variant: "secondary",
-            labelText: "Ficha",
-            labelTextEn: "Details",
-            icon: "info",
-            onPressed: { event: "detail", arg: target },
-          },
-        ],
-      },
-    ],
+}
+
+function detailTarget(d) {
+  return JSON.stringify({
+    tmdbId: d.tmdbId,
+    kind: d.kind === "series" ? "series" : "movie",
+    title: d.title || "",
+    year: d.year || "",
+    backdrop: d.backdrop || "",
   });
-  return { type: "Stack", key: "mp-hero", children };
-}
-
-function rowCard(item) {
-  return {
-    type: "Stack",
-    key: item.id,
-    onTap: { event: "detail", arg: JSON.stringify({ tmdbId: Number(String(item.id).replace("tmdb-", "")) || 0, kind: item.kind }) },
-    focusData: {
-      backdrop: item.backdrop,
-      title: item.title,
-      subtitle: [item.year, item.rating ? "★ " + Number(item.rating).toFixed(1) : ""].filter(Boolean).join(" · "),
-      id: item.id,
-      kind: item.kind,
-    },
-    children: [
-      { type: "Image", url: item.poster || item.backdrop, aspect: "2:3", fit: "cover", alt: item.title || "", altEn: item.title || "" },
-    ],
-  };
-}
-
-function mainView(state) {
-  const rows = state.rows || [];
-  const hero = state.hero || (rows[0] && rows[0].items && rows[0].items[0]) || null;
-  const children = [];
-  if (hero) children.push({ type: "Stack", gap: 0, children: [heroStack(hero)] });
-  if (!rows.length) {
-    if (state.loaded) {
-      children.push({ type: "Text", text: "No se pudo cargar la cartelera de Movie+.", textEn: "Movie+ lineup failed to load.", style: "p", color: "muted" });
-      children.push({
-        type: "Button",
-        variant: "secondary",
-        labelText: "Reintentar",
-        labelTextEn: "Retry",
-        icon: "refresh",
-        onPressed: { event: "refresh" },
-      });
-    } else {
-      children.push({ type: "Skeleton", kind: "block" });
-      children.push({ type: "Text", text: "Cargando cartelera…", style: "caption", color: "muted" });
-    }
-  }
-  for (const row of rows) {
-    if (!row.items || !row.items.length) continue;
-    children.push({
-      type: "Column",
-      gap: 8,
-      children: [
-        { type: "Text", text: row.title, textEn: row.title, style: "h3", bold: true },
-        { type: "titleRail", title: row.title, titleEn: row.title, items: row.items.map(rowCard) },
-      ],
-    });
-  }
-  return {
-    type: "Scaffold",
-    appBar: appBar(marqueeTitle(), closeButton(), [searchButton()]),
-    body: {
-      type: "SingleChildScrollView",
-      children: [{ type: "Column", padding: 16, gap: 24, children }],
-    },
-  };
-}
-
-function searchView(state) {
-  const results = state.searchResults || [];
-  const children = [
-    {
-      type: "TextField",
-      key: "q",
-      kind: "search",
-      labelText: "Buscar película o serie",
-      labelTextEn: "Search movie or series",
-      hintText: "Solo catálogo Movie+",
-      hintTextEn: "Movie+ catalog only",
-      value: String(state.searchQ || ""),
-      onSubmitted: { event: "search" },
-    },
-    {
-      type: "Row",
-      gap: 8,
-      children: [
-        { type: "Button", variant: "primary", labelText: "Buscar", labelTextEn: "Search", icon: "search", onPressed: { event: "search" } },
-        { type: "Button", variant: "text", labelText: "Limpiar", labelTextEn: "Clear", onPressed: { event: "clearSearch" } },
-      ],
-    },
-  ];
-  if (state.searching) children.push({ type: "Skeleton", kind: "list", count: 4 });
-  else if (results.length) {
-    for (const it of results.slice(0, 24)) {
-      children.push({
-        type: "ListTile",
-        key: "sr-" + it.id,
-        title: it.title,
-        titleEn: it.title,
-        subtitle: [it.kind === "series" ? "Serie" : "Película", it.year, it.rating ? "★ " + Number(it.rating).toFixed(1) : ""].filter(Boolean).join(" · "),
-        leading: it.poster
-          ? { type: "Image", url: it.poster, width: 40, height: 64, aspect: "2:3", fit: "cover", alt: it.title || "" }
-          : { type: "Icon", icon: "movie" },
-        trailing: { type: "Icon", icon: "chevron_right" },
-        onTap: { event: "detail", arg: JSON.stringify({ tmdbId: Number(String(it.id).replace("tmdb-", "")) || 0, kind: it.kind }) },
-      });
-    }
-  } else if (state.searchDone) {
-    children.push({ type: "Text", text: "Sin resultados en Movie+.", style: "p", color: "muted" });
-  } else {
-    children.push({ type: "Text", text: "Escribe un título para buscar en la cartelera Movie+.", style: "p", color: "muted" });
-  }
-  return {
-    type: "Scaffold",
-    appBar: appBar("Buscar en Movie+", backButton(), []),
-    body: { type: "SingleChildScrollView", children: [{ type: "Column", padding: 16, gap: 12, children }] },
-  };
-}
-
-function detailHero(d) {
-  const children = [{
-    type: "Image",
-    url: d.backdrop || d.poster,
-    aspect: "16:9",
-    fit: "cover",
-    alt: d.title || "",
-    altEn: d.title || "",
-  }];
-  if (d.backdrop) {
-    children.push({
-      type: "Image",
-      url: ART.SCRIM,
-      positioned: { top: 0, left: 0, right: 0, bottom: 0 },
-      fit: "cover",
-      alt: "",
-    });
-  }
-  if (d.logo) {
-    children.push({
-      type: "Image",
-      url: d.logo,
-      positioned: { left: 16, right: 16, bottom: 12, height: 64 },
-      fit: "contain",
-      alt: d.title || "",
-      altEn: d.title || "",
-    });
-  } else {
-    children.push({
-      type: "Text",
-      text: d.title || "Movie+",
-      style: "h2",
-      bold: true,
-      positioned: { left: 16, right: 16, bottom: 16 },
-    });
-  }
-  return { type: "Stack", key: "mp-detail-hero", children };
 }
 
 function episodeTarget(d, ep) {
@@ -583,144 +456,462 @@ function episodeTarget(d, ep) {
   });
 }
 
-function detailView(state) {
-  const d = state.detail;
-  if (!d) {
-    return {
-      type: "Scaffold",
-      appBar: appBar("Movie+", backButton(), []),
-      body: { type: "Column", padding: 16, children: [{ type: "Skeleton", kind: "block" }] },
-    };
-  }
-  const meta = [
-    d.vote && d.vote !== "0.0" ? "★ " + d.vote : "",
-    d.year,
-    d.runtime,
-    d.cert,
-    "Movie+",
-  ].filter(Boolean).join(" · ");
-  const mainTarget = d.kind === "series" && d.episodes && d.episodes.length
-    ? episodeTarget(d, d.episodes[0])
-    : JSON.stringify({ tmdbId: d.tmdbId, kind: "movie", title: d.title, year: d.year, r: d.imdbId, durationSec: d.durationSec || 7200 });
-  const overviewLong = (d.overview || "").length > 260;
-  const children = [];
+function heroStack(item) {
+  const isSeries = item.kind === "series";
+  const target = targetFromItem(item);
+  const backdrop = item.backdrop || item.poster || "";
+  const meta = [item.year || "", isSeries ? "Serie" : "Película", "Exclusivo Movie+"].filter(Boolean).join("  ·  ");
+  const children = [
+    backdrop
+      ? { type: "Image", url: backdrop, aspect: "16:9", fit: "cover", alt: item.title || "", altEn: item.title || "" }
+      : { type: "Stack", h: 210, fill: true, background: "surfaceVariant", children: [
+          { type: "Image", url: ART.WORDMARK, positioned: { left: 32, right: 32, top: 48, height: 52 }, fit: "contain", alt: "Movie+", altEn: "Movie+" },
+        ] },
+  ];
+  if (backdrop) children.push(scrim());
+  children.push(filmStrip({ positioned: { top: 0, left: 0, right: 0, height: 22 }, aspect: undefined, fit: "cover", opacity: 0.55 }));
   children.push({
     type: "Column",
-    padding: { left: 16, right: 16, bottom: 16 },
-    gap: 12,
+    positioned: { left: 16, right: 16, bottom: 16 },
+    gap: 8,
     children: [
-      { type: "Text", text: meta, style: "caption", color: "primary", bold: true },
       {
-        type: "Row",
-        wrap: true,
-        gap: 8,
+        type: "Row", wrap: true, gap: 8, align: "center",
         children: [
-          {
-            type: "Button",
-            variant: "primary",
-            labelText: d.kind === "series" ? "Reproducir T" + d.activeSeason + " E" + (d.episodes[0] ? d.episodes[0].number : 1) : "Reproducir",
-            labelTextEn: d.kind === "series" ? "Play" : "Play",
-            icon: "play_arrow",
-            onPressed: { event: "play", arg: mainTarget },
-          },
-          {
-            type: "Button",
-            variant: "secondary",
-            labelText: "Tráiler",
-            labelTextEn: "Trailer",
-            icon: "movie",
-            onPressed: { event: "trailer", arg: JSON.stringify({ tmdbId: d.tmdbId, kind: d.kind, title: d.title }) },
-          },
-          {
-            type: "IconButton",
-            icon: "favorite_border",
-            labelText: "Mi lista",
-            labelTextEn: "My list",
-            onPressed: { event: "fav", arg: JSON.stringify({ tmdbId: d.tmdbId, title: d.title }) },
-          },
+          badge("SALA MOVIE+", { color: "primary" }),
+          item.rating ? badge("★ " + Number(item.rating).toFixed(1), { color: "primary" }) : null,
+        ].filter(Boolean),
+      },
+      text(item.title || "Movie+", "h1", { bold: true, maxLines: 2 }),
+      text(meta, "caption", { color: "primary", bold: true, maxLines: 1 }),
+      {
+        type: "Row", wrap: true, gap: 8, align: "center",
+        children: [
+          isSeries
+            ? { type: "Button", variant: "primary", labelText: "Ver episodios", labelTextEn: "View episodes", icon: "play", onPressed: { event: "detail", arg: target } }
+            : { type: "Button", variant: "primary", labelText: "Reproducir", labelTextEn: "Play", icon: "play", onPressed: { event: "play", arg: target } },
+          { type: "Button", variant: "secondary", labelText: "Ver ficha", labelTextEn: "Details", icon: "info", onPressed: { event: "detail", arg: target } },
         ],
       },
-      { type: "Image", url: ART.GOLD_RULE, aspect: "12:1", fit: "cover", alt: "" },
-      d.genres && d.genres.length
-        ? { type: "Text", text: d.genres.join(" · "), style: "p", color: "primary", bold: true }
-        : null,
-      d.overview
-        ? { type: "Text", text: d.overview, style: "p", maxLines: state.expanded || !overviewLong ? undefined : 4 }
-        : null,
-      overviewLong
-        ? { type: "Button", variant: "text", labelText: state.expanded ? "Menos" : "Más", labelTextEn: state.expanded ? "Less" : "More", onPressed: { event: "toggleMore" } }
-        : null,
-      d.director
-        ? { type: "Text", text: "Dirección: " + d.director, style: "caption", color: "muted" }
-        : null,
-    ].filter(Boolean),
+    ],
   });
+  return { type: "Stack", key: "mp-hero", fill: true, children };
+}
 
-  if (d.kind === "series" && d.seasons && d.seasons.length) {
-    children.push({
-      type: "Column",
-      padding: { left: 16, right: 16 },
-      gap: 8,
+function loadingView() {
+  return {
+    type: "Scaffold",
+    appBar: appBar(marqueeTitle(), null, [searchButton()]),
+    body: {
+      type: "SingleChildScrollView",
+      children: [{
+        type: "Column", padding: 16, gap: 16,
+        children: [
+          {
+            type: "Card", variant: "filled", radius: "large", padding: 24, fill: true,
+            children: [{
+              type: "Column", gap: 12, align: "center",
+              children: [
+                { type: "Image", url: ART.APP_ICON, w: 64, h: 64, aspect: "1:1", fit: "contain", alt: "Movie+" },
+                text("Cargando cartelera...", "h3", { bold: true, textAlign: "center" }),
+                text("Preparando la sala Movie+ para ti.", "p", { color: "muted", textAlign: "center" }),
+                goldRule(),
+                text("Películas y series · copias verificadas · solo Movie+", "caption", { color: "primary", textAlign: "center" }),
+              ],
+            }],
+          },
+          {
+            type: "Card", variant: "outlined", radius: "large", padding: 16, fill: true,
+            children: [{ type: "Row", gap: 12, align: "center", children: [
+              iconTile("bolt"),
+              { type: "Column", weight: 1, gap: 4, children: [
+                text("Buscando estrenos", "h4", { bold: true }),
+                text("Solo títulos disponibles en Movie+.", "caption", { color: "muted" }),
+              ] },
+            ] }],
+          },
+        ],
+      }],
+    },
+  };
+}
+
+function emptyView() {
+  return {
+    type: "Scaffold",
+    appBar: appBar(marqueeTitle(), null, [refreshButton()]),
+    body: {
+      type: "SingleChildScrollView",
+      children: [{
+        type: "Column", padding: 16, gap: 16,
+        children: [{
+          type: "Card", variant: "filled", radius: "large", padding: 24, fill: true,
+          children: [{
+            type: "Column", gap: 12, align: "center",
+            children: [
+              { type: "Image", url: ART.APP_ICON, w: 56, h: 56, aspect: "1:1", fit: "contain", alt: "Movie+" },
+              text("No se pudo cargar la cartelera Movie+", "h3", { bold: true, textAlign: "center" }),
+              text("Revisa tu conexión e inténtalo de nuevo.", "p", { color: "muted", textAlign: "center" }),
+              { type: "Button", variant: "primary", labelText: "Reintentar", labelTextEn: "Retry", icon: "refresh", onPressed: { event: "refresh" } },
+            ],
+          }],
+        }],
+      }],
+    },
+  };
+}
+
+function rowRef(row) {
+  if (row.id === "mp-series") return JSON.stringify({ v: 1, kind: "series" });
+  if (row.id === "mp-movies" || row.id === "mp-now" || row.id === "mp-top") return JSON.stringify({ v: 1, kind: "movie" });
+  return "";
+}
+
+function mainView(state) {
+  if (!state.loaded) return loadingView();
+  const rows = Array.isArray(state.rows) ? state.rows : [];
+  const hero = state.hero || (rows[0] && rows[0].items && rows[0].items[0]) || null;
+  if (!rows.length || !hero) return emptyView();
+  const rails = [];
+  for (const row of rows) {
+    if (!row || !Array.isArray(row.items) || !row.items.length) continue;
+    const rail = {
+      type: "titleRail", key: "rail-" + String(row.id || rails.length),
+      title: clean(row.title, 60), titleEn: clean(row.title, 60),
+      items: row.items.slice(0, 16), size: "medium",
+    };
+    const ref = rowRef(row);
+    if (ref) rail.ref = ref;
+    rails.push(rail);
+  }
+  return {
+    type: "Scaffold",
+    appBar: appBar(marqueeTitle(), null, [searchButton(), refreshButton()]),
+    body: {
+      type: "SingleChildScrollView",
+      children: [{
+        type: "Column", gap: 0,
+        children: [
+          heroStack(hero),
+          {
+            type: "Column", padding: { left: 16, right: 16, top: 16, bottom: 32 }, gap: 24,
+            children: [
+              {
+                type: "Card", variant: "filled", radius: "large", padding: 12, fill: true,
+                border: { width: 1, color: "primary" },
+                children: [{
+                  type: "Row", gap: 12, align: "center",
+                  children: [
+                    { type: "Image", url: ART.APP_ICON, w: 40, h: 40, aspect: "1:1", fit: "contain", alt: "Movie+" },
+                    {
+                      type: "Column", weight: 1, gap: 4,
+                      children: [
+                        text("PROYECCIÓN MOVIE+", "label", { color: "primary", bold: true }),
+                        text("Cartelera curada, copias verificadas y tu próxima función a un toque.", "caption", { color: "muted", maxLines: 2 }),
+                      ],
+                    },
+                    icon("play", { color: "primary" }),
+                  ],
+                }],
+              },
+              sectionHead("movie", "Cartelera", "Lo que hoy está dando en la sala Movie+"),
+              goldRule(),
+              ...rails,
+            ],
+          },
+        ],
+      }],
+    },
+  };
+}
+
+function searchResultCard(item) {
+  const target = targetFromItem(item);
+  return {
+    type: "Card", key: "res-" + String(item.id || ""),
+    variant: "filled", radius: "large", padding: 8, fill: true,
+    onTap: { event: "detail", arg: target },
+    children: [{
+      type: "Row", gap: 12, align: "center",
       children: [
-        { type: "Text", text: "Temporadas", textEn: "Seasons", style: "h3", bold: true },
+        item.poster
+          ? { type: "Image", url: item.poster, w: 48, h: 64, aspect: "2:3", fit: "cover", alt: item.title || "", altEn: item.title || "" }
+          : iconTile("movie", { w: 48, h: 64, radius: "medium" }),
         {
-          type: "Row",
-          wrap: true,
-          gap: 8,
+          type: "Column", weight: 1, gap: 4,
+          children: [
+            text(item.title || "", "h4", { bold: true, maxLines: 2 }),
+            {
+              type: "Row", wrap: true, gap: 8, align: "center",
+              children: [
+                badge(item.kind === "series" ? "Serie" : "Película", { color: "primary" }),
+                item.year ? text(item.year, "caption", { color: "muted" }) : null,
+                item.rating ? text("★ " + Number(item.rating).toFixed(1), "caption", { color: "primary", bold: true }) : null,
+              ].filter(Boolean),
+            },
+          ],
+        },
+        icon("play", { color: "primary" }),
+      ],
+    }],
+  };
+}
+
+function searchView(state) {
+  const q = clean(state.searchQ, 120);
+  const results = Array.isArray(state.searchResults) ? state.searchResults : [];
+  const loading = !!state.searchLoading;
+  const done = !!state.searchDone;
+  const children = [
+    {
+      type: "Card", variant: "filled", radius: "large", padding: 16, fill: true,
+      children: [{
+        type: "Column", gap: 12,
+        children: [
+          {
+            type: "Row", gap: 12, align: "center",
+            children: [
+              iconTile("search", { w: 40, h: 40 }),
+              { type: "Column", weight: 1, gap: 4, children: [
+                text("Encuentra tu próxima función", "h3", { bold: true }),
+                text("Busca solo dentro del catálogo Movie+.", "caption", { color: "muted" }),
+              ] },
+            ],
+          },
+          goldRule(),
+          {
+            type: "TextField", key: "q", kind: "search",
+            labelText: "Buscar en Movie+", labelTextEn: "Search Movie+",
+            hintText: "Película o serie...", hintTextEn: "Movie or series...",
+            maxLength: 120, value: q,
+            onSubmitted: { event: "search" },
+            trailingIcon: "search",
+            trailingLabel: "Buscar", trailingLabelEn: "Search",
+            onTrailingTap: { event: "search" },
+          },
+          {
+            type: "Row", wrap: true, gap: 8,
+            children: [
+              { type: "Button", variant: "primary", labelText: "Buscar", labelTextEn: "Search", icon: "search", onPressed: { event: "search" } },
+              { type: "Button", variant: "secondary", labelText: "Limpiar", labelTextEn: "Clear", icon: "close", onPressed: { event: "clearSearch" } },
+            ],
+          },
+        ],
+      }],
+    },
+  ];
+  if (loading) {
+    children.push({
+      type: "Card", variant: "outlined", radius: "large", padding: 16, fill: true,
+      children: [{ type: "Row", gap: 12, align: "center", children: [icon("search", { color: "primary" }), text("Buscando en Movie+...", "p", { color: "muted" })] }],
+    });
+  } else if (done && results.length) {
+    children.push({
+      type: "Column", gap: 12,
+      children: [
+        {
+          type: "Row", gap: 8, align: "center",
+          children: [
+            text(results.length + (results.length === 1 ? " resultado" : " resultados") + " en Movie+", "label", { color: "primary", bold: true }),
+            { type: "Image", url: ART.GOLD_RULE, aspect: "5:1", fit: "contain", weight: 1, opacity: 0.8, alt: "" },
+          ],
+        },
+        ...results.slice(0, 40).map(searchResultCard),
+      ],
+    });
+  } else if (done && q) {
+    children.push({
+      type: "Card", variant: "outlined", radius: "large", padding: 24, fill: true,
+      children: [{ type: "Column", gap: 8, align: "center", children: [
+        icon("search", { color: "primary" }),
+        text("Sin resultados en Movie+.", "h4", { bold: true, textAlign: "center" }),
+        text("Prueba con otro título o revisa la ortografía.", "caption", { color: "muted", textAlign: "center" }),
+      ] }],
+    });
+  } else {
+    children.push({
+      type: "Card", variant: "outlined", radius: "large", padding: 24, fill: true,
+      children: [{ type: "Row", gap: 12, align: "center", children: [
+        iconTile("movie"),
+        { type: "Column", weight: 1, gap: 4, children: [
+          text("Escribe un título para buscar en la cartelera Movie+.", "p"),
+          text("Películas y series, sin salir de la sala.", "caption", { color: "muted" }),
+        ] },
+      ] }],
+    });
+  }
+  return {
+    type: "Scaffold",
+    appBar: appBar("Buscar en Movie+", backButton(), []),
+    body: { type: "SingleChildScrollView", children: [{ type: "Column", padding: 16, gap: 16, children }] },
+  };
+}
+
+function detailHero(d) {
+  const isSeries = d.kind === "series";
+  const children = [{
+    type: "Image",
+    url: d.backdrop || d.poster || ART.WORDMARK,
+    aspect: "16:9",
+    fit: d.backdrop || d.poster ? "cover" : "contain",
+    alt: d.title || "", altEn: d.title || "",
+  }];
+  if (d.backdrop || d.poster) children.push(scrim());
+  children.push(filmStrip({ positioned: { top: 0, left: 0, right: 0, height: 22 }, aspect: undefined, opacity: 0.55 }));
+  children.push({
+    type: "Column", positioned: { left: 16, right: 16, bottom: 14 }, gap: 8,
+    children: [
+      {
+        type: "Row", wrap: true, gap: 8, align: "center",
+        children: [
+          badge(isSeries ? "SERIE" : "PELÍCULA", { color: "primary" }),
+          d.year ? badge(d.year, { color: "primary" }) : null,
+          d.vote && d.vote !== "0.0" ? badge("★ " + d.vote, { color: "primary" }) : null,
+        ].filter(Boolean),
+      },
+      d.logo
+        ? { type: "Image", url: d.logo, h: 64, aspect: "3:1", fit: "contain", alt: d.title || "", altEn: d.title || "" }
+        : text(d.title || "Movie+", "h1", { bold: true, maxLines: 2 }),
+    ],
+  });
+  return { type: "Stack", key: "mp-detail-hero", fill: true, children };
+}
+
+function episodeCard(d, ep) {
+  const thumb = ep.still
+    ? { type: "Image", url: ep.still, w: 120, h: 64, aspect: "16:9", fit: "cover", alt: ep.title || "", altEn: ep.title || "" }
+    : { type: "Column", w: 120, h: 64, align: "center", justify: "center", radius: "medium", background: "surfaceVariant", children: [icon("tv", { color: "primary" })] };
+  return {
+    type: "Card", key: "ep-" + ep.season + "-" + ep.number,
+    variant: "filled", radius: "large", padding: 8, fill: true,
+    onTap: { event: "play", arg: episodeTarget(d, ep) },
+    children: [{
+      type: "Row", gap: 12, align: "start",
+      children: [
+        thumb,
+        {
+          type: "Column", weight: 1, gap: 4,
+          children: [
+            text("E" + ep.number + "  ·  " + ep.title, "h4", { bold: true, maxLines: 2 }),
+            {
+              type: "Row", wrap: true, gap: 8, align: "center",
+              children: [
+                ep.runtime ? text(ep.runtime, "caption", { color: "primary", bold: true }) : null,
+                ep.airDate ? text(ep.airDate, "caption", { color: "muted" }) : null,
+              ].filter(Boolean),
+            },
+            ep.overview ? text(ep.overview, "caption", { color: "muted", maxLines: 2 }) : null,
+            { type: "Row", gap: 4, align: "center", children: [icon("play", { color: "primary" }), text("Ver copias", "caption", { color: "primary", bold: true })] },
+          ].filter(Boolean),
+        },
+      ],
+    }],
+  };
+}
+
+function detailView(state) {
+  const d = state.detail;
+  if (!d) return loadingView();
+  const isSeries = d.kind === "series";
+  const firstEp = d.episodes && d.episodes.length ? d.episodes[0] : null;
+  const mainTarget = isSeries && firstEp
+    ? episodeTarget(d, firstEp)
+    : JSON.stringify({ tmdbId: d.tmdbId, kind: "movie", title: d.title, year: d.year, r: d.imdbId, durationSec: d.durationSec || 7200 });
+  const mainLabel = isSeries && firstEp ? "Reproducir T" + d.activeSeason + " E" + firstEp.number : "Reproducir";
+  const overviewLong = (d.overview || "").length > 260;
+  const info = [
+    {
+      type: "Row", wrap: true, gap: 8, align: "center",
+      children: [
+        { type: "Button", variant: "primary", labelText: mainLabel, labelTextEn: "Play", icon: "play", onPressed: { event: "play", arg: mainTarget } },
+        { type: "Button", variant: "secondary", labelText: "Tráiler", labelTextEn: "Trailer", icon: "movie", onPressed: { event: "trailer", arg: JSON.stringify({ tmdbId: d.tmdbId, kind: d.kind, title: d.title }) } },
+        { type: "IconButton", icon: "heart", labelText: "Mi lista", labelTextEn: "My list", onPressed: { event: "fav", arg: JSON.stringify({ tmdbId: d.tmdbId, title: d.title }) } },
+      ],
+    },
+    text([d.year, d.runtime, d.cert, "Solo en Movie+"].filter(Boolean).join("  ·  "), "caption", { color: "primary", bold: true }),
+    d.genres && d.genres.length
+      ? { type: "Row", wrap: true, gap: 8, children: d.genres.map((g) => badge(g, { color: "primary" })) }
+      : null,
+    d.overview
+      ? {
+          type: "Card", variant: "filled", radius: "large", padding: 16, fill: true,
+          border: { width: 1, color: "primary" },
+          children: [{
+            type: "Column", gap: 8,
+            children: [
+              { type: "Row", gap: 8, align: "center", children: [icon("info", { color: "primary" }), text("Sinopsis", "label", { color: "primary", bold: true })] },
+              text(d.overview, "p", overviewLong && !state.expanded ? { maxLines: 6 } : {}),
+              overviewLong
+                ? { type: "Button", variant: "text", labelText: state.expanded ? "Menos" : "Más", labelTextEn: state.expanded ? "Less" : "More", onPressed: { event: "toggleMore" } }
+                : null,
+            ].filter(Boolean),
+          }],
+        }
+      : null,
+    d.director
+      ? {
+          type: "Card", variant: "outlined", radius: "large", padding: 12, fill: true,
+          children: [{ type: "Row", gap: 8, align: "center", children: [
+            icon("person", { color: "primary" }),
+            text("Dirección", "caption", { color: "muted" }),
+            text(d.director, "p", { bold: true, maxLines: 2 }),
+          ] }],
+        }
+      : null,
+  ].filter(Boolean);
+
+  const blocks = [detailHero(d), { type: "Column", padding: { left: 16, right: 16, bottom: 8 }, gap: 12, children: info }];
+
+  if (isSeries && d.seasons && d.seasons.length) {
+    const eps = d.episodes || [];
+    blocks.push({
+      type: "Column", padding: { left: 16, right: 16, top: 8 }, gap: 12,
+      children: [
+        sectionHead("tv", "Temporadas", "Episodios de la serie"),
+        {
+          type: "Row", wrap: true, gap: 8,
           children: d.seasons.slice(0, 12).map((s) => ({
             type: "Button",
             variant: s.number === d.activeSeason ? "primary" : "secondary",
-            labelText: "T" + s.number,
-            labelTextEn: "S" + s.number,
+            labelText: "Temporada " + s.number, labelTextEn: "Season " + s.number,
             onPressed: { event: "season", arg: String(s.number) },
           })),
         },
-        { type: "Text", text: "Episodios · Temporada " + d.activeSeason, textEn: "Episodes", style: "h3", bold: true },
+        goldRule(),
+        {
+          type: "Row", gap: 8, align: "center",
+          children: [
+            icon("play", { color: "primary" }),
+            { type: "Column", weight: 1, gap: 0, children: [
+              text("Episodios · Temporada " + d.activeSeason, "h3", { bold: true }),
+              text(eps.length ? eps.length + " episodios disponibles" : "Sin episodios listados", "caption", { color: "muted" }),
+            ] },
+          ],
+        },
+        ...(eps.length
+          ? eps.slice(0, 30).map((ep) => episodeCard(d, ep))
+          : [{ type: "Card", variant: "outlined", radius: "large", padding: 16, fill: true, children: [text("Sin episodios listados en TMDB para esta temporada.", "p", { color: "muted" })] }]),
       ],
     });
-    const eps = d.episodes || [];
-    if (!eps.length) {
-      children.push({ type: "Column", padding: { left: 16, right: 16 }, children: [{ type: "Text", text: "Sin episodios listados en TMDB para esta temporada.", style: "p", color: "muted" }] });
-    }
-    for (const ep of eps.slice(0, 30)) {
-      children.push({
-        type: "ListTile",
-        key: "ep-" + ep.season + "-" + ep.number,
-        title: ep.number + ". " + ep.title,
-        titleEn: ep.number + ". " + ep.title,
-        subtitle: [ep.runtime, ep.airDate, ep.overview].filter(Boolean).join(" · ").slice(0, 180),
-        leading: ep.still
-          ? { type: "Image", url: ep.still, width: 64, height: 40, aspect: "16:9", fit: "cover", alt: ep.title || "" }
-          : { type: "Icon", icon: "movie" },
-        trailing: { type: "Icon", icon: "play_arrow" },
-        onTap: { event: "play", arg: episodeTarget(d, ep) },
-      });
-    }
   }
 
   if (d.cast && d.cast.length) {
-    children.push({
-      type: "Column",
-      padding: { left: 16, right: 16 },
-      gap: 8,
+    blocks.push({
+      type: "Column", padding: { left: 16, right: 16, top: 8 }, gap: 12,
       children: [
-        { type: "Text", text: "Reparto", textEn: "Cast", style: "h3", bold: true },
+        sectionHead("person", "Reparto", "Quienes dan vida a la historia"),
         {
-          type: "SingleChildScrollView",
-          direction: "horizontal",
+          type: "SingleChildScrollView", direction: "horizontal",
           children: [{
-            type: "Row",
-            gap: 12,
+            type: "Row", gap: 12,
             children: d.cast.slice(0, 12).map((c) => ({
-              type: "Column",
-              gap: 4,
-              style: { width: 80, crossAxisAlignment: "center" },
+              type: "Column", w: 80, gap: 4, align: "center",
               children: [
                 c.photo
-                  ? { type: "CircleAvatar", image: c.photo, radius: 28, labelText: c.name }
-                  : { type: "CircleAvatar", text: (c.name || "?").slice(0, 1), radius: 28, labelText: c.name },
-                { type: "Text", text: c.name, style: "caption", maxLines: 2 },
-                c.role ? { type: "Text", text: c.role, style: "caption", color: "muted", maxLines: 2 } : null,
+                  ? { type: "CircleAvatar", image: c.photo, radius: 30, labelText: c.name }
+                  : { type: "CircleAvatar", text: (c.name || "?").slice(0, 1), radius: 30, labelText: c.name },
+                text(c.name, "caption", { maxLines: 2, bold: true, textAlign: "center" }),
+                c.role ? text(c.role, "caption", { color: "muted", maxLines: 2, textAlign: "center" }) : null,
               ].filter(Boolean),
             })),
           }],
@@ -730,39 +921,70 @@ function detailView(state) {
   }
 
   if (d.similar && d.similar.length) {
-    children.push({
-      type: "Column",
-      padding: { left: 16, right: 16, bottom: 24 },
-      gap: 8,
+    blocks.push({
+      type: "Column", padding: { left: 16, right: 16, top: 8, bottom: 32 }, gap: 12,
       children: [
-        { type: "Text", text: "También en Movie+", textEn: "Also on Movie+", style: "h3", bold: true },
-        { type: "titleRail", title: "Similares", titleEn: "Similar", items: d.similar.map(rowCard) },
+        sectionHead("bolt", "También en Movie+", "Sigue con la próxima función"),
+        goldRule(),
+        { type: "titleRail", key: "mp-similar", title: "Similares", titleEn: "Similar", items: d.similar.slice(0, 16), size: "medium" },
       ],
     });
   }
 
   return {
     type: "Scaffold",
-    appBar: appBar(clean(d.title, 80) || "Movie+", backButton(), [searchButton()]),
-    body: {
-      type: "SingleChildScrollView",
-      children: [
-        { type: "Column", gap: 12, children: [detailHero(d), ...children] },
-      ],
-    },
+    appBar: appBar(clean(d.title, 60) || "Movie+", backButton(), [searchButton()]),
+    body: { type: "SingleChildScrollView", children: [{ type: "Column", gap: 12, children: blocks }] },
   };
 }
 
 function sheetHero() {
   return [
-    { type: "Image", url: ART.GOLD_RULE, aspect: "12:1", fit: "cover", alt: "" },
-    { type: "Text", text: "Elige tu función", textEn: "Pick your showing", style: "h3", bold: true },
-    { type: "Text", text: "Copias verificadas de Movie+ · sin otros portales", textEn: "Movie+ copies only", style: "caption", color: "muted" },
+    {
+      type: "Card", variant: "filled", radius: "large", padding: 16, fill: true,
+      border: { width: 1, color: "primary" },
+      children: [{
+        type: "Row", gap: 12, align: "center",
+        children: [
+          { type: "Image", url: ART.APP_ICON, w: 40, h: 40, aspect: "1:1", fit: "contain", alt: "Movie+" },
+          { type: "Column", weight: 1, gap: 4, children: [
+            text("Elige tu función", "h3", { bold: true }),
+            text("Copias verificadas de Movie+ · sin otros portales", "caption", { color: "muted", maxLines: 2 }),
+          ] },
+          icon("play", { color: "primary" }),
+        ],
+      }],
+    },
+    goldRule(),
   ];
 }
 
-function copiesSheet(ctx, copies) {
+function noticeCard(iconName, title, body, extra) {
+  return {
+    type: "Card",
+    variant: "filled",
+    radius: "large",
+    padding: 16,
+    fill: true,
+    children: [{
+      type: "Row",
+      gap: 12,
+      align: "start",
+      children: [
+        iconTile(iconName, { color: "warning" }),
+        { type: "Column", weight: 1, gap: 4, children: [
+          text(title, "h4", { bold: true }),
+          text(body, "p", { color: "muted" }),
+          ...(extra && extra.length ? extra : []),
+        ] },
+      ],
+    }],
+  };
+}
+
+function copiesSheet(ctx, copies, meta) {
   const nodes = sheetHero();
+  const data = meta || {};
   const baseCtx = {
     tmdbId: Number(ctx.tmdbId) || 0,
     kind: ctx.kind || "movie",
@@ -774,65 +996,122 @@ function copiesSheet(ctx, copies) {
     episode: Number(ctx.episode) || 0,
     durationSec: Number(ctx.durationSec) || 7200,
   };
-  nodes.push({
-    type: "ListTile",
-    key: "copy-auto",
-    title: "Automático",
-    titleEn: "Automatic",
-    subtitle: "Movie+ elige la mejor calidad viva",
-    leading: { type: "Icon", icon: "auto_awesome", color: "primary" },
-    trailing: { type: "Icon", icon: "play_arrow" },
-    onTap: { event: "pick", arg: JSON.stringify({ ...baseCtx, copyId: COPY, quality: "", variant: "" }) },
-  });
-  if (!copies || !copies.length) {
+  const list = Array.isArray(copies) ? copies : [];
+  if (data.noPlayable) {
     nodes.push({
-      type: "Text",
-      text: "Movie+ no tiene copias listadas ahora mismo. Usa Automático o reintenta.",
-      textEn: "Movie+ has no listed copies right now.",
-      style: "p",
-      color: "muted",
+      type: "Card", variant: "filled", radius: "large", padding: 16, fill: true,
+      border: { width: 1, color: "primary" },
+      children: [{
+        type: "Column", gap: 8, align: "center",
+        children: [
+          iconTile("warning", { w: 48, h: 48, color: "warning" }),
+          text("Sin copia reproducible en Movie+", "h4", { bold: true, textAlign: "center" }),
+          text("Movie+ no tiene una copia reproducible para este título ahora mismo. Las copias disponibles están bloqueadas o no responden.", "p", { color: "muted", textAlign: "center" }),
+          text("Prueba con otro título o vuelve más tarde.", "caption", { color: "muted", textAlign: "center" }),
+        ],
+      }],
     });
-  } else {
-    for (const c of copies.slice(0, 8)) {
-      const label = clean(c.label || ("MoviePlus • " + (c.quality || "1080p")), 80);
-      const bits = [c.sizeText || sizeText(c.size) || "", c.audio || ""].filter(Boolean).join(" • ");
-      nodes.push({
-        type: "ListTile",
-        key: "copy-" + String(c.variantId || c.arg || label),
-        title: label,
-        titleEn: label,
-        subtitle: bits || "Solo Movie+",
-        leading: { type: "Icon", icon: "hd", color: "primary" },
-        trailing: { type: "Icon", icon: "play_arrow" },
-        onTap: {
-          event: "pick",
-          arg: JSON.stringify({
-            ...baseCtx,
-            copyId: String(c.arg || COPY),
-            quality: String(c.quality || ""),
-            variant: String(c.variantId || c.variant || ""),
-          }),
-        },
-      });
-    }
+    nodes.push({ type: "Button", variant: "secondary", labelText: "Cerrar", labelTextEn: "Close", icon: "check", onPressed: { close: true } });
+    return nodes;
   }
+  if (!list.length) {
+    nodes.push({
+      type: "Card", variant: "filled", radius: "large", padding: 16, fill: true,
+      border: { width: 1, color: "primary" },
+      children: [{
+        type: "Column", gap: 8, align: "center",
+        children: [
+          iconTile(data.failed ? "warning" : "info", { w: 48, h: 48 }),
+          text("No se pudieron consultar las copias de Movie+", "h4", { bold: true, textAlign: "center" }),
+          text(data.failed ? "Revisa tu conexión e inténtalo de nuevo." : "Movie+ no devolvió copias disponibles para este título ahora mismo.", "p", { color: "muted", textAlign: "center" }),
+          { type: "Button", variant: "primary", labelText: "Reintentar", labelTextEn: "Retry", icon: "refresh", onPressed: { event: "play", arg: JSON.stringify(baseCtx) } },
+        ],
+      }],
+    });
+    return nodes;
+  }
+  nodes.push({
+    type: "Card", key: "copy-auto", variant: "filled", radius: "large", padding: 16, fill: true,
+    border: { width: 1, color: "primary" },
+    onTap: { event: "pick", arg: JSON.stringify({ ...baseCtx, copyId: COPY, quality: "", variant: "" }) },
+    children: [{
+      type: "Row", gap: 12, align: "center",
+      children: [
+        iconTile("bolt", { w: 40, h: 40 }),
+        { type: "Column", weight: 1, gap: 4, children: [
+          text("Automático", "h4", { bold: true }),
+          text("Movie+ elige la mejor copia disponible", "caption", { color: "muted", maxLines: 2 }),
+        ] },
+        icon("play", { color: "primary" }),
+      ],
+    }],
+  });
+  nodes.push({
+    type: "Row", gap: 8, align: "center",
+    children: [
+      icon("movie", { color: "primary" }),
+      text("Copias disponibles", "label", { color: "primary", bold: true }),
+      text(list.length > 8 ? "Top 8 de " + list.length : String(list.length), "caption", { color: "muted" }),
+    ],
+  });
+  list.slice(0, 8).forEach((c, idx) => {
+    const label = clean(c.label || ("MoviePlus · " + (c.quality || "1080p")), 80);
+    const bits = [sizeText(c.size) || c.sizeText || "", c.audio || "", c.variantId && c.variantId !== label ? String(c.variantId).slice(0, 40) : ""].filter(Boolean).join("  ·  ");
+    nodes.push({
+      type: "Card", key: "copy-" + String(c.variantId || c.arg || label),
+      variant: "filled", radius: "large", padding: 12, fill: true,
+      onTap: {
+        event: "pick",
+        arg: JSON.stringify({
+          ...baseCtx,
+          copyId: String(c.arg || COPY),
+          quality: String(c.quality || ""),
+          variant: String(c.variantId || c.variant || ""),
+        }),
+      },
+      children: [{
+        type: "Row", gap: 12, align: "center",
+        children: [
+          {
+            type: "Column", w: 40, h: 40, align: "center", justify: "center", radius: "full",
+            background: "primary",
+            children: [text(String(idx + 1).padStart(2, "0"), "caption", { bold: true })],
+          },
+          {
+            type: "Column", weight: 1, gap: 4,
+            children: [
+              text(label, "p", { bold: true, maxLines: 2 }),
+              {
+                type: "Row", wrap: true, gap: 8, align: "center",
+                children: [
+                  c.quality ? badge(String(c.quality), { color: "primary" }) : null,
+                  bits ? text(bits, "caption", { color: "muted", maxLines: 2 }) : text("Solo Movie+", "caption", { color: "muted" }),
+                ].filter(Boolean),
+              },
+            ],
+          },
+          icon("play", { color: "primary" }),
+        ],
+      }],
+    });
+  });
+  nodes.push(text("Contenido exclusivo de Movie+ · copias verificadas al momento", "caption", { color: "muted", textAlign: "center" }));
   return nodes;
 }
 
 function copiesContext(arg) {
   const a = parseRef(arg);
-  if (a && a.tmdbId) return a;
-  return {};
+  return a && a.tmdbId ? a : {};
 }
 
-export async function screen({ state = {}, route = {}, device = {} } = {}) {
+export async function screen({ state = {}, route = {} } = {}) {
   await null;
   if (route.name === "detail" && state.detail) return detailView(state);
   if (route.name === "search") return searchView(state);
   return mainView(state);
 }
 
-export async function screenEvent({ name, arg, value, state = {}, route = {}, installed = {} } = {}) {
+export async function screenEvent({ name, arg, value, state = {}, route = {} } = {}) {
   await null;
   if (name === "open") {
     const a = parseRef(route.args || state.openArgs || "{}");
@@ -890,11 +1169,16 @@ export async function screenEvent({ name, arg, value, state = {}, route = {}, in
       durationSec: Number(ctx.durationSec) || 7200,
     });
     const copies = data && Array.isArray(data.items) ? data.items : [];
+    const meta = {
+      noPlayable: !!(data && data.noPlayable),
+      failed: !data,
+      error: data && data.error ? String(data.error) : "",
+    };
     return {
       sheet: {
         title: "Copias Movie+",
         titleEn: "Movie+ copies",
-        body: copiesSheet(ctx, copies),
+        body: copiesSheet(ctx, copies, meta),
       },
     };
   }
@@ -942,4 +1226,3 @@ export async function screenEvent({ name, arg, value, state = {}, route = {}, in
   }
   return null;
 }
-

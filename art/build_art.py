@@ -37,14 +37,25 @@ def horizontal_fade(w=64, h=8, left=245, right=0, rgb=(7, 7, 11)) -> Image.Image
     return img
 
 
-def gold_rule(w=48, h=4) -> Image.Image:
+def gold_rule(w=240, h=48) -> Image.Image:
     img = Image.new("RGBA", (w, h))
     px = img.load()
     for x in range(w):
         t = x / max(1, w - 1)
-        shade = int(196 + 52 * (1 - abs(t * 2 - 1)))
+        fade = 0.25 + 0.75 * (1 - abs(t * 2 - 1))
         for y in range(h):
-            px[x, y] = (232, 176, 74, shade)
+            ly = abs(y - (h - 1) / 2) / (h / 2)
+            a = int(255 * fade * max(0.0, 1 - ly * 2.4))
+            px[x, y] = (232, 176, 74, a)
+    return img
+
+
+def film_perf(w=240, h=48) -> Image.Image:
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    for x in range(8, w - 8, 22):
+        draw.rounded_rectangle((x, 4, x + 12, 12), radius=3, fill=(232, 176, 74, 170))
+        draw.rounded_rectangle((x, h - 13, x + 12, h - 5), radius=3, fill=(232, 176, 74, 170))
     return img
 
 
@@ -91,6 +102,7 @@ def main() -> None:
         "SCRIM_SOFT": vertical_scrim(bottom=170),
         "FADE_RIGHT": horizontal_fade(),
         "GOLD_RULE": gold_rule(),
+        "FILM_PERF": film_perf(),
         "GRAIN": grain_tile(),
         "WORDMARK": wordmark(),
         "APP_ICON": badge_logo(),
