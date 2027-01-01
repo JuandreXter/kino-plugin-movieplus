@@ -180,3 +180,39 @@ test("búsqueda usa TMDB y devuelve items movieplus", async () => {
   assert.equal(res.items[0].title, "Matrix");
   assert.equal(JSON.parse(res.items[0].ref).scope, "movieplus");
 });
+
+test("open de inicio devuelve filas dentro del limite de 64 KB del state", async () => {
+  const make = (n) => Array.from({ length: 20 }, (_, i) => ({
+    id: n * 100 + i, media_type: n % 2 ? "tv" : "movie",
+    title: "Titulo de prueba " + n + "-" + i, name: "Titulo de prueba " + n + "-" + i,
+    poster_path: "/poster" + i + ".jpg", backdrop_path: "/back" + i + ".jpg",
+    release_date: "2021-01-01", first_air_date: "2021-01-01", vote_average: 7.4,
+    overview: "x".repeat(600),
+  }));
+  const fixture = {
+    "/trending/all/week": { results: make(1) },
+    "/movie/popular": { results: make(2) },
+    "/tv/popular": { results: make(3) },
+    "/movie/now_playing": { results: make(4) },
+    "/movie/top_rated": { results: make(5) },
+  };
+  const { plugin } = await makePlugin(fixture);
+  const res = await plugin.screenEvent({ name: "open", state: {}, route: { name: "main" } });
+  assert.equal(res.state.loaded, true);
+  assert.equal(res.state.rows.length, 5);
+  const bytes = Buffer.byteLength(JSON.stringify(res.state), "utf8");
+  assert.ok(bytes < 65536, "state de inicio muy grande: " + bytes);
+  const tree = await plugin.screen({ state: res.state, route: { name: "main" } });
+  const dump = JSON.stringify(tree);
+  assert.ok(dump.includes("Titulo de prueba"));
+  assert.equal(dump.includes("No se pudo cargar"), false);
+});
+
+test("inicio vacio tras open muestra reintento, no se queda cargando", async () => {
+  const { plugin } = await makePlugin({});
+  const res = await plugin.screenEvent({ name: "open", state: {}, route: { name: "main" } });
+  assert.equal(res.state.loaded, true);
+  const dump = JSON.stringify(await plugin.screen({ state: res.state, route: { name: "main" } }));
+  assert.ok(dump.includes("No se pudo cargar"));
+  assert.equal(dump.includes("Cargando cartelera"), false);
+});

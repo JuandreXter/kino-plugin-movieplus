@@ -83,9 +83,7 @@ function toItem(t, fallbackKind) {
     poster: t.poster_path ? IMG + "w500" + t.poster_path : "",
     backdrop: t.backdrop_path ? IMG + "w1280" + t.backdrop_path : "",
     year: String((t.release_date || t.first_air_date || "").slice(0, 4)),
-    overview: clean(t.overview, 600),
     rating: Number(t.vote_average) || 0,
-    open: { screen: { args: { tmdbId: id, kind } } },
     ref: JSON.stringify({ v: 1, tmdbId: id, kind, scope: SCOPE, copyId: COPY, alt: [] }),
   };
 }
@@ -112,7 +110,7 @@ function withScope(o) {
 
 async function epList(tmdbId, season, imdbId, seriesTitle) {
   const data = await tmdb(`/tv/${tmdbId}/season/${season}`);
-  return (data.episodes || []).slice(0, 60).map((e) => {
+  return (data.episodes || []).slice(0, 30).map((e) => {
     const num = Number(e.episode_number) || 0;
     const epTitle = clean(e.name || `Episodio ${num}`, 200);
     return {
@@ -445,8 +443,20 @@ function mainView(state) {
   const children = [];
   if (hero) children.push({ type: "Stack", gap: 0, children: [heroStack(hero)] });
   if (!rows.length) {
-    children.push({ type: "Skeleton", kind: "block" });
-    children.push({ type: "Text", text: "Cargando cartelera…", style: "caption", color: "muted" });
+    if (state.loaded) {
+      children.push({ type: "Text", text: "No se pudo cargar la cartelera de Movie+.", textEn: "Movie+ lineup failed to load.", style: "p", color: "muted" });
+      children.push({
+        type: "Button",
+        variant: "secondary",
+        labelText: "Reintentar",
+        labelTextEn: "Retry",
+        icon: "refresh",
+        onPressed: { event: "refresh" },
+      });
+    } else {
+      children.push({ type: "Skeleton", kind: "block" });
+      children.push({ type: "Text", text: "Cargando cartelera…", style: "caption", color: "muted" });
+    }
   }
   for (const row of rows) {
     if (!row.items || !row.items.length) continue;
@@ -832,7 +842,12 @@ export async function screenEvent({ name, arg, value, state = {}, route = {}, in
     }
     const rows = await home();
     const hero = rows[0] && rows[0].items && rows[0].items[0] ? rows[0].items[0] : null;
-    return { state: { rows, hero } };
+    return { state: { rows, hero, loaded: true } };
+  }
+  if (name === "refresh") {
+    const rows = await home();
+    const hero = rows[0] && rows[0].items && rows[0].items[0] ? rows[0].items[0] : null;
+    return { state: { rows, hero, loaded: true } };
   }
   if (name === "back") return { route: { pop: true } };
   if (name === "searchOpen") return { route: { push: "search" } };
