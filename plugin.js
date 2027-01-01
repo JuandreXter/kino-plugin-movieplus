@@ -344,7 +344,7 @@ export async function browse(ref = "{}", cursor = null) {
   const o = parseRef(ref);
   const p = o.kind === "series" ? "/discover/tv" : "/discover/movie";
   const data = await tmdb(p, { sort_by: "popularity.desc" });
-  return { items: (data.results || []).slice(0, 30).map((t) => toItem(t, o.kind)) };
+  return { items: await filterAvailable((data.results || []).slice(0, 30).map((t) => toItem(t, o.kind))) };
 }
 
 export async function episodes(ref = "{}") {

@@ -1,7 +1,7 @@
 {
   "id": "movieplus",
   "name": "Movie+",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "apiVersion": 40,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -83,6 +83,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "a9dda8994fe83924fa8ee5b1374680fa5e9b6a5c2c7c9f8eeaedec8816d63811bbae4b9c9318ee9d056f9c562ed18ba92e5ca7763751b5e28ca6304b9e953907"
+    "value": "62aa51e3e5cbf9df6076035a863587950bcd62f651ec29b2e3d5c8370c8958786e1b0881c7270b891ba4ffaced9a95d4537f8569fb9963eccb84710d07283a06"
   }
 }
