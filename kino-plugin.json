@@ -1,7 +1,7 @@
 {
   "id": "movieplus",
   "name": "Movie+",
-  "version": "0.6.6",
+  "version": "0.6.8",
   "apiVersion": 40,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -58,8 +58,8 @@
   "externalResolver": {
     "package": "com.juanresolve.localengine",
     "apk": {
-      "url": "https://github.com/JuandreXter/kino-plugin-lat-add/releases/download/engine-v1.0.43/JuanResolveLocalEngine.apk",
-      "sha256": "a290e89b980c1a5d2bf84456151f1d7c4e05de05a4385aeb4da3bb1db79ecdb3",
+      "url": "https://github.com/JuandreXter/kino-plugin-lat-add/releases/download/engine-v1.0.60/JuanResolveLocalEngine.apk",
+      "sha256": "26c153902822f793fbea956a78bd8361ef89296edb0360038c84790ac9406778",
       "label": "JuanResolve Local Engine"
     }
   },
@@ -84,6 +84,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "5daf66e361263be6dc64a1d5499dc979fcd5c51d897933545abae3c15b54926281a90f5f8f148a46e49d3cc5fab0737f97543729f168cc4e81c046c49055ef03"
+    "value": "2117c225786557e1fd44411d32483a8b4448df9ff9a3fce2271ab13145790e15ee26dbbd9cac60500c2f8b9b7c6623c499ed5c50f3cefc30b4f5f0e335707303"
   }
 }

@@ -52,19 +52,58 @@ async function makePlugin(tmdbFixture, copies = COPIES, hidden = null) {
   return { kino, plugin, calls };
 }
 
+async function withLogs(fn) {
+  const chunks = [];
+  const orig = process.stderr.write;
+  process.stderr.write = function (chunk, ...args) {
+    chunks.push(String(chunk));
+    return orig.call(process.stderr, chunk, ...args);
+  };
+  try {
+    const result = await fn();
+    return { result, logs: chunks };
+  } finally {
+    process.stderr.write = orig;
+  }
+}
+
 test("resolve devuelve external aislado a suite:movieplus, sin alt ni secretos", async () => {
   const { plugin } = await makePlugin({});
   const ref = JSON.stringify({
     v: 1, tmdbId: 438631, kind: "movie", title: "Dune", durationSec: 9360,
     scope: "movieplus", copyId: "suite:movieplus:1080p", alt: ["copy-telelatino"], proxyToken: "x",
   });
-  const res = await plugin.resolve(ref);
+  const { result: res, logs } = await withLogs(() => plugin.resolve(ref));
   assert.equal(res.external.protocol, "juanresolve-local");
   const inner = JSON.parse(res.external.ref);
   assert.equal(inner.scope, "movieplus");
   assert.equal(inner.copyId, "suite:movieplus");
   assert.deepEqual(inner.alt, []);
   assert.equal(inner.proxyToken, undefined);
+  const joined = logs.join("\n");
+  assert.ok(joined.includes('"area":"resolve"'), "resolve debe loguear");
+  assert.ok(joined.includes('"event":"external"'), "resolve debe loguear el external emitido");
+  assert.ok(!joined.includes("proxyToken"), "el log no debe filtrar secretos");
+});
+
+test("resolve con ref invalido devuelve null y loguea el motivo", async () => {
+  const { plugin } = await makePlugin({});
+  const { result: r1, logs: l1 } = await withLogs(() => plugin.resolve("{no-json"));
+  assert.equal(r1, null);
+  const { result: r2, logs: l2 } = await withLogs(() => plugin.resolve("{}"));
+  assert.equal(r2, null);
+  const joined = l1.concat(l2).join("\n");
+  assert.ok(joined.includes('"event":"bad_ref"'));
+  assert.ok(joined.includes('"event":"reject"'));
+});
+
+test("externalResolver apunta al release actual con sha256 valido", () => {
+  const er = manifest.externalResolver;
+  assert.equal(er.package, "com.juanresolve.localengine");
+  assert.match(er.apk.url, /^https:\/\/github\.com\/JuandreXter\/kino-plugin-lat-add\/releases\/download\/engine-v1\.0\.60\/JuanResolveLocalEngine\.apk$/);
+  assert.match(er.apk.sha256, /^[0-9a-f]{64}$/);
+  assert.ok(er.apk.label.length <= 40);
+  assert.ok(manifest.capabilities.includes("externalResolve"));
 });
 
 test("home solo arma filas TMDB con refs movieplus", async () => {
@@ -116,11 +155,28 @@ test("detail dibuja hero con backdrop, logo, Reproducir y Reparto", async () => 
   assert.ok(dump.includes("Denis Villeneuve"));
   assert.ok(dump.includes("Timothée Chalamet"));
   assert.ok(dump.includes("Ciencia ficción"));
-  assert.ok(dump.includes('"go":{"title"'));
+  assert.ok(dump.includes('"event":"download"'));
   assert.ok(dump.includes("Descargar"));
-  assert.ok(dump.includes("suite:movieplus"));
   assert.ok(manifest.capabilities.includes("download"));
   assert.ok(dump.length < 60000, "árbol demasiado grande: " + dump.length);
+});
+
+test("download loguea el toque y abre la ficha nativa con ref movieplus", async () => {
+  const { plugin } = await makePlugin({});
+  const { result: res, logs } = await withLogs(() => plugin.screenEvent({
+    name: "download",
+    arg: JSON.stringify({ tmdbId: 438631, kind: "movie", title: "Dune", year: "2021", r: "tt1160419", durationSec: 9360 }),
+  }));
+  assert.ok(res.go && res.go.title, "download debe abrir go.title");
+  assert.equal(res.go.title.kind, "movie");
+  assert.equal(res.go.title.id, "tmdb-438631");
+  const ref = JSON.parse(res.go.title.ref);
+  assert.equal(ref.scope, "movieplus");
+  assert.equal(ref.copyId, "suite:movieplus");
+  assert.deepEqual(ref.alt, []);
+  const joined = logs.join("\n");
+  assert.ok(joined.includes('"area":"download"'));
+  assert.ok(joined.includes('"event":"go_native"'));
 });
 
 test("detail con lifecycle muestra loading y luego la ficha completa", async () => {
@@ -366,4 +422,72 @@ test("inicio vacio tras open muestra reintento, no se queda cargando", async () 
   const dump = JSON.stringify(await plugin.screen({ state: res.state, route: { name: "main" } }));
   assert.ok(dump.includes("No se pudo cargar"));
   assert.equal(dump.includes("Cargando cartelera"), false);
+});
+
+test("TV usa layout ancho dedicado sin tocar el layout de telefono", async () => {
+  const movie = (i) => ({ id: 1000 + i, media_type: "movie", title: "Pelicula " + i, poster_path: "/p" + i + ".jpg", backdrop_path: "/b" + i + ".jpg", release_date: "2021-01-01", vote_average: 7.5 });
+  const fixture = {
+    "/trending/all/week": { results: Array.from({ length: 10 }, (_, i) => movie(i)) },
+    "/movie/popular": { results: Array.from({ length: 10 }, (_, i) => movie(10 + i)) },
+    "/tv/popular": { results: [] },
+    "/movie/now_playing": { results: [] },
+    "/movie/top_rated": { results: [] },
+    "/search/multi": { results: Array.from({ length: 8 }, (_, i) => movie(20 + i)) },
+    "/movie/1000": {
+      id: 1000, title: "Pelicula 0", vote_average: 8.1, release_date: "2021-01-01", runtime: 155,
+      backdrop_path: "/dune-back.jpg", overview: "Sinopsis de prueba.", genres: [{ name: "Ciencia ficción" }],
+    },
+    "/movie/1000/credits": {
+      crew: [{ job: "Director", name: "Denis Villeneuve" }],
+      cast: [{ id: 900, name: "Actor 0", character: "Rol", profile_path: "/a.jpg" }],
+    },
+    "/movie/1000/images": { logos: [{ iso_639_1: "es", file_path: "/logo.png" }] },
+    "/movie/1000/external_ids": { imdb_id: "tt1" },
+    "/movie/1000/recommendations": { results: [movie(1), movie(2)] },
+    "/person/900": {
+      id: 900, name: "Actor 0", known_for_department: "Acting", birthday: "1995-12-27",
+      place_of_birth: "Nueva York", biography: "Bio de prueba.", profile_path: "/prof.jpg",
+    },
+    "/person/900/combined_credits": {
+      cast: [movie(30), movie(31), movie(32)].map((m) => ({ ...m, media_type: "movie", character: "X", popularity: 10 })),
+      crew: [],
+    },
+  };
+  const { plugin } = await makePlugin(fixture);
+  const open = await plugin.screenEvent({ name: "open", state: {}, route: { name: "main" }, device: "tv" });
+  const homeTv = await plugin.screen({ state: open.state, route: { name: "main" }, device: "tv" });
+  const homePhone = await plugin.screen({ state: open.state, route: { name: "main" }, device: "phone" });
+  const checkTv = checkScreenTree(homeTv, "es");
+  assert.equal(checkTv.dropped.length, 0, checkTv.dropped.join("; "));
+  assert.ok(JSON.stringify(homeTv).length < 60000);
+  const dumpTv = JSON.stringify(homeTv);
+  assert.ok(dumpTv.includes("mp-hero-tv-0"));
+  assert.ok(dumpTv.includes("hero-tv-actions"));
+  assert.ok(dumpTv.includes('"device"') === false);
+  assert.ok(dumpTv.includes('"w":160,"h":240'));
+  const dumpPhone = JSON.stringify(homePhone);
+  assert.ok(dumpPhone.includes("mp-hero-0"));
+  assert.equal(dumpPhone.includes("mp-hero-tv-0"), false);
+  const det = await plugin.screenEvent({ name: "detail", arg: JSON.stringify({ tmdbId: 1000, kind: "movie" }), state: open.state, route: { name: "main" }, device: "tv" });
+  const detTv = await plugin.screen({ state: det.state, route: { name: "detail" }, device: "tv" });
+  const detCheck = checkScreenTree(detTv, "es");
+  assert.equal(detCheck.dropped.length, 0, detCheck.dropped.join("; "));
+  const detDump = JSON.stringify(detTv);
+  assert.ok(detDump.includes("mp-detail-hero-tv"));
+  assert.ok(detDump.includes("detail-tv-actions"));
+  assert.ok(detDump.includes("Reproducir"));
+  assert.ok(detDump.includes("Descargar"));
+  const detPhone = JSON.stringify(await plugin.screen({ state: det.state, route: { name: "detail" }, device: "phone" }));
+  assert.ok(detPhone.includes('"mp-detail-hero"'));
+  const sEv = await plugin.screenEvent({ name: "search", value: "pelicula", state: open.state, route: { name: "search" } });
+  const sTv = await plugin.screen({ state: sEv.state, route: { name: "search" }, device: "tv" });
+  const sCheck = checkScreenTree(sTv, "es");
+  assert.equal(sCheck.dropped.length, 0, sCheck.dropped.join("; "));
+  assert.ok(JSON.stringify(sTv).includes("search-grid"));
+  const pEv = await plugin.screenEvent({ name: "person", arg: JSON.stringify({ id: 900, name: "Actor 0" }), state: det.state, route: { name: "detail" } });
+  const pTv = await plugin.screen({ state: pEv.state, route: { name: "person" }, device: "tv" });
+  const pCheck = checkScreenTree(pTv, "es");
+  assert.equal(pCheck.dropped.length, 0, pCheck.dropped.join("; "));
+  assert.ok(JSON.stringify(pTv).includes("mp-person-hero-tv"));
+  assert.ok(JSON.stringify(pTv).includes("film-grid"));
 });

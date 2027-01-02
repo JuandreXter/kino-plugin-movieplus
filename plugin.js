@@ -51,6 +51,23 @@ const ART = {
   L_FILMOGRAFIA: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-movieplus@main/art/cdn/l_filmografia.png",
 };
 
+// Registro estructurado en una línea; nunca incluye tokens, secretos ni el ref completo.
+function logEvent(area, event, data) {
+  try {
+    const entry = { tag: "movieplus", area, event };
+    if (data && typeof data === "object") {
+      for (const key of Object.keys(data)) {
+        const value = data[key];
+        if (value === undefined || value === null || value === "") continue;
+        entry[key] = typeof value === "string"
+          ? value.replace(/\s+/g, " ").slice(0, 160)
+          : value;
+      }
+    }
+    if (typeof kino.log === "function") kino.log(JSON.stringify(entry));
+  } catch (_) {}
+}
+
 function proxyToken() {
   try {
     return kino.secret("proxyToken");
@@ -60,19 +77,39 @@ function proxyToken() {
 }
 
 async function worker(path, body) {
+  const started = Date.now();
   const tok = proxyToken();
   const headers = { "Content-Type": "application/json" };
   if (tok) headers["X-Proxy-Token"] = tok;
+  let res = null;
   try {
-    const res = await kino.fetch(API + path, {
+    res = await kino.fetch(API + path, {
       method: "POST",
       headers,
       body: JSON.stringify(body || {}),
       timeoutMs: 12000,
     });
-    if (!res || !res.ok) return null;
-    return res.json();
-  } catch (_) {
+  } catch (e) {
+    logEvent("worker", "error", {
+      path, ms: Date.now() - started,
+      error: clean(e && e.message ? e.message : String(e), 160),
+    });
+    return null;
+  }
+  const ms = Date.now() - started;
+  if (!res || !res.ok) {
+    logEvent("worker", "http_error", { path, status: res ? res.status : 0, ms });
+    return null;
+  }
+  try {
+    const data = await res.json();
+    logEvent("worker", "ok", { path, status: res.status, ms });
+    return data;
+  } catch (e) {
+    logEvent("worker", "bad_json", {
+      path, status: res.status, ms,
+      error: clean(e && e.message ? e.message : String(e), 160),
+    });
     return null;
   }
 }
@@ -377,13 +414,52 @@ export async function episodes(ref = "{}") {
 
 export async function resolve(ref = "{}", options) {
   await null;
-  const o = parseRef(ref);
-  const tmdbId = Number(o.tmdbId) || 0;
-  if (!tmdbId) return null;
-  const inner = withScope(o);
-  inner.copyId = COPY;
-  inner.alt = [];
-  return { external: { protocol: PROTOCOL, ref: JSON.stringify(inner) } };
+  let o = null;
+  if (ref && typeof ref === "object") {
+    o = ref;
+    logEvent("resolve", "start", {
+      input: "object", tmdbId: Number(o.tmdbId) || 0, kind: o.kind || "",
+      scope: o.scope || "", copyId: o.copyId || "", alt: Array.isArray(o.alt) ? o.alt.length : 0,
+    });
+  } else {
+    const text = String(ref == null ? "" : ref);
+    logEvent("resolve", "start", { input: "string", bytes: text.length });
+    try {
+      o = JSON.parse(text || "{}");
+      if (!o || typeof o !== "object") o = {};
+    } catch (e) {
+      logEvent("resolve", "bad_ref", {
+        bytes: text.length,
+        error: clean(e && e.message ? e.message : "invalid_json", 120),
+      });
+      return null;
+    }
+  }
+  try {
+    const tmdbId = Number(o.tmdbId) || 0;
+    if (!tmdbId) {
+      logEvent("resolve", "reject", {
+        reason: "missing_tmdb", kind: o.kind || "", scope: o.scope || "", copyId: o.copyId || "",
+      });
+      return null;
+    }
+    const inner = withScope(o);
+    inner.copyId = COPY;
+    inner.alt = [];
+    const payload = JSON.stringify(inner);
+    logEvent("resolve", "external", {
+      protocol: PROTOCOL, tmdbId, kind: inner.kind, scope: inner.scope,
+      copyId: inner.copyId, alt: inner.alt.length, title: inner.title,
+      seriesTitle: inner.seriesTitle, year: inner.year,
+      season: inner.season, episode: inner.episode, refBytes: payload.length,
+    });
+    return { external: { protocol: PROTOCOL, ref: payload } };
+  } catch (e) {
+    logEvent("resolve", "error", {
+      error: clean(e && e.message ? e.message : String(e), 160),
+    });
+    return null;
+  }
 }
 
 export async function trailer(ref = "{}") {
@@ -485,9 +561,34 @@ function cinemaBackdrop(opacity) {
   ];
 }
 
+function isTv(ui) {
+  return !!(ui && ui.tv);
+}
+
+// Kino draws the TV at 960x540 dp; the phone's fixed 412-wide collages read tiny there.
+// Every view keeps the phone bytes intact and switches to a laid-out TV tree when ctx.device is "tv".
+function focusOn(item) {
+  const title = clean(item.title || "Movie+", 90);
+  const sub = [
+    item.year || "",
+    item.kind === "series" ? "Serie" : "Película",
+    item.rating ? "★ " + Number(item.rating).toFixed(1) : "",
+  ].filter(Boolean).join(" · ");
+  return {
+    backdrop: item.backdrop || item.poster || "",
+    title, titleEn: title,
+    subtitle: sub, subtitleEn: sub,
+    kind: item.kind === "series" ? "series" : "movie",
+    id: "tmdb-" + String(item.id || ""),
+  };
+}
+
 function cinemaShell(content, ui) {
-  const top = ui && ui.top > 0 ? 48 : 16;
-  const bottom = ui && ui.bottom > 0 ? 48 : 32;
+  const tv = isTv(ui);
+  const top = tv ? 32 : (ui && ui.top > 0 ? 48 : 16);
+  const bottom = tv ? 48 : (ui && ui.bottom > 0 ? 48 : 32);
+  const side = tv ? 48 : 16;
+  const gap = tv ? 24 : 16;
   return {
     type: "Scaffold",
     immersive: true,
@@ -499,8 +600,8 @@ function cinemaShell(content, ui) {
           type: "SingleChildScrollView", positioned: FILL,
           children: [{
             type: "Column",
-            padding: { left: 16, right: 16, top, bottom },
-            gap: 16,
+            padding: { left: side, right: side, top, bottom },
+            gap,
             children: content,
           }],
         },
@@ -510,14 +611,15 @@ function cinemaShell(content, ui) {
 }
 
 function cinemaTop(ui, leading, titleNode, actions) {
-  const top = ui && ui.top > 0 ? 48 : 16;
+  const tv = isTv(ui);
+  const top = tv ? 48 : (ui && ui.top > 0 ? 48 : 16);
   return {
-    type: "Row", gap: 8, align: "center",
-    padding: { left: 0, right: 48, top: 0, bottom: 0 },
+    type: "Row", gap: tv ? 16 : 8, align: "center",
+    padding: { left: 0, right: tv ? 64 : 48, top: 0, bottom: 0 },
     children: [
       ...(leading ? [leading] : [
-        { type: "Image", url: ART.APP_ICON, w: 40, h: 40, aspect: "1:1", fit: "contain", alt: "Movie+" },
-        { type: "Image", url: ART.WORDMARK, w: 120, h: 32, aspect: "4:1", fit: "contain", alt: "Movie+", altEn: "Movie+" },
+        { type: "Image", url: ART.APP_ICON, w: tv ? 48 : 40, h: tv ? 48 : 40, aspect: "1:1", fit: "contain", alt: "Movie+" },
+        { type: "Image", url: ART.WORDMARK, w: tv ? 160 : 120, h: tv ? 40 : 32, aspect: "4:1", fit: "contain", alt: "Movie+", altEn: "Movie+" },
       ]),
       titleNode || null,
       { type: "Spacer", weight: 1 },
@@ -527,11 +629,12 @@ function cinemaTop(ui, leading, titleNode, actions) {
 }
 
 function cinemaPage(content, ui) {
+  const tv = isTv(ui);
   const shell = cinemaShell(content, ui);
-  const top = ui && ui.top > 0 ? 48 : 16;
-  const bottom = ui && ui.bottom > 0 ? 48 : 32;
+  const bottom = tv ? 48 : (ui && ui.bottom > 0 ? 48 : 32);
+  const side = tv ? 48 : 16;
   // El Scaffold immersive no lleva AppBar: el padding vertical vive en la primera fila.
-  shell.body.children[2].children[0].padding = { left: 16, right: 16, top: 0, bottom };
+  shell.body.children[2].children[0].padding = { left: side, right: side, top: 0, bottom };
   return shell;
 }
 
@@ -651,23 +754,25 @@ const LETTER_ASPECT = {
   L_MAS: "9:2", L_SINOPSIS: "9:2", L_BUTACA: "9:2", L_FILMOGRAFIA: "9:2",
 };
 
-function filmCard(item, index) {
+function filmCard(item, index, tv) {
   const target = JSON.stringify({
     tmdbId: item.id, kind: item.kind === "series" ? "series" : "movie",
     title: item.title || "", year: item.year || "",
   });
   const title = clean(item.title || "Movie+", 90);
+  const posterW = tv ? 80 : 64;
+  const posterH = tv ? 120 : 96;
   return {
     type: "Card", key: "film-" + item.kind + "-" + item.id + "-" + index,
-    variant: "filled", radius: "large", padding: 8, fill: true,
+    variant: "filled", radius: "large", padding: tv ? 12 : 8, fill: true,
     border: { width: 1, color: "primary" },
     onTap: { event: "detail", arg: target },
     children: [{
-      type: "Row", gap: 12, align: "center",
+      type: "Row", gap: tv ? 16 : 12, align: "center",
       children: [
         item.poster
-          ? { type: "Image", url: item.poster, w: 64, h: 96, aspect: "2:3", fit: "cover", alt: title, altEn: title }
-          : iconTile("movie", { w: 64, h: 96, radius: "medium" }),
+          ? { type: "Image", url: item.poster, w: posterW, h: posterH, aspect: "2:3", fit: "cover", alt: title, altEn: title }
+          : iconTile("movie", { w: posterW, h: posterH, radius: "medium" }),
         {
           type: "Column", weight: 1, gap: 4,
           children: [
@@ -689,7 +794,49 @@ function filmCard(item, index) {
   };
 }
 
+function tvPersonHero(p) {
+  const initials = clean(p.name, 2).toUpperCase();
+  const meta = [
+    p.knownFor ? "Conocido por: " + p.knownFor : "",
+    p.items && p.items.length ? p.items.length + " títulos" : "",
+  ].filter(Boolean).join("  ·  ");
+  return {
+    type: "Stack", key: "mp-person-hero-tv", h: 400, fill: true, radius: "large",
+    children: [
+      { type: "Image", url: p.backdrop || ART.CINEMA_HALL, positioned: FILL, h: 16, fit: "cover", alt: p.name || "", altEn: p.name || "" },
+      { type: "Image", url: ART.SHADE_HERO, positioned: FILL, h: 16, fit: "cover", alt: "" },
+      {
+        type: "Row", key: "person-tv-top", positioned: { left: 48, right: 96, top: 24, height: 48 }, gap: 16, align: "center",
+        children: [backButton(), { type: "Spacer", weight: 1 }, searchButton()],
+      },
+      {
+        type: "Row", key: "person-tv-badges", positioned: { left: 48, right: "45%", bottom: 232, height: 40 }, gap: 12, align: "center",
+        children: [
+          badge("FILMOGRAFÍA", { color: "primary" }),
+          badge(p.knownFor || "REPARTO", { color: "primary" }),
+        ],
+      },
+      {
+        type: "Row", key: "person-tv-id", positioned: { left: 48, right: "25%", bottom: 104, height: 120 }, gap: 24, align: "center",
+        children: [
+          p.photo
+            ? { type: "CircleAvatar", image: p.photo, radius: 48, labelText: p.name || "" }
+            : { type: "CircleAvatar", text: initials.slice(0, 1), radius: 48, labelText: p.name || "" },
+          {
+            type: "Column", weight: 1, gap: 8,
+            children: [
+              text(p.name || "Actor", "h1", { bold: true, maxLines: 2 }),
+              meta ? text(meta, "label", { color: "primary", bold: true, maxLines: 2 }) : null,
+            ].filter(Boolean),
+          },
+        ],
+      },
+    ],
+  };
+}
+
 function personView(state, ui) {
+  const tv = isTv(ui);
   const p = state.person;
   if (!p) return loadingView(ui);
   const filter = state.personFilter === "movie" || state.personFilter === "series" ? state.personFilter : "todo";
@@ -704,7 +851,7 @@ function personView(state, ui) {
     p.knownFor ? "Conocido por: " + p.knownFor : "",
     p.items && p.items.length ? p.items.length + " títulos" : "",
   ].filter(Boolean).join("  ·  ");
-  const hero = scene("mp-person-hero", W, H, [
+  const hero = tv ? tvPersonHero(p) : scene("mp-person-hero", W, H, [
     box(p.backdrop || ART.CINEMA_HALL, 0, 0, W, 360, W, H, { focus: "top", alt: p.name || "", altEn: p.name || "" }),
     box(ART.SHADE_HERO, 0, 0, W, H, W, H, { fit: "cover" }),
     {
@@ -781,7 +928,9 @@ function personView(state, ui) {
       ],
     },
     ...(shown.length
-      ? shown.map((it, i) => filmCard(it, i))
+      ? (tv
+        ? [{ type: "GridView", key: "film-grid", columns: { compact: 1, medium: 1, expanded: 2 }, gap: 12, children: shown.map((it, i) => filmCard(it, i, true)) }]
+        : shown.map((it, i) => filmCard(it, i, false)))
       : [{
           type: "Card", variant: "outlined", radius: "large", padding: 24, fill: true,
           children: [{ type: "Column", gap: 8, align: "center", children: [
@@ -862,12 +1011,64 @@ function posterCard(item, key) {
   };
 }
 
+function tvPosterCard(item, key) {
+  const target = targetFromItem(item);
+  const title = clean(item.title || "Movie+", 46);
+  return {
+    type: "Stack", key, w: 160, h: 240, radius: "large",
+    border: { width: 2, color: "primary" },
+    onTap: { event: "detail", arg: target },
+    focusData: focusOn(item),
+    children: [
+      item.poster
+        ? pic(item.poster, "160:240", { positioned: FILL, alt: title, altEn: title })
+        : pic(ART.CINEMA_HALL, "160:240", { positioned: FILL, alt: title, altEn: title }),
+      pic(ART.SCRIM_SOFT, undefined, { positioned: FILL, opacity: 0.92 }),
+      {
+        type: "Column", positioned: { left: 12, right: 12, bottom: 12 }, gap: 4,
+        children: [
+          item.rating ? text("★ " + Number(item.rating).toFixed(1), "caption", { color: "primary", bold: true, maxLines: 1 }) : null,
+          text(title, "label", { bold: true, maxLines: 2 }),
+        ].filter(Boolean),
+      },
+    ],
+  };
+}
+
 const RAIL_LETTER = ["L_HOY", "L_CARTELERA", "L_TEMPORADAS", "L_HOY", "L_CARTELERA"];
 const RAIL_LINE = ["La marquesina de hoy", "Recién llegadas a la sala", "Para tu próxima función", "Lo más visto de la semana", "La función continúa"];
 
-function customRail(row, index) {
+function customRail(row, index, ui) {
   const items = Array.isArray(row.items) ? row.items.slice(0, 8) : [];
   const mark = RAIL_LETTER[index % RAIL_LETTER.length];
+  if (isTv(ui)) {
+    const tvItems = Array.isArray(row.items) ? row.items.slice(0, 8) : [];
+    return {
+      type: "Column", key: "rail-" + index, gap: 8,
+      children: [
+        {
+          type: "Row", gap: 16, align: "center", padding: { left: 48, right: 48 },
+          children: [
+            { type: "Image", url: ART[mark], w: 240, h: 80, aspect: "9:2", fit: "contain", alt: "" },
+            {
+              type: "Column", weight: 1, gap: 4,
+              children: [
+                text(clean(row.title, 60), "h4", { bold: true, maxLines: 1 }),
+                text(RAIL_LINE[index % RAIL_LINE.length], "caption", { color: "muted", maxLines: 1 }),
+              ],
+            },
+          ],
+        },
+        {
+          type: "SingleChildScrollView", direction: "horizontal",
+          children: [{
+            type: "Row", gap: 16, padding: { left: 48, right: 48, top: 4, bottom: 16 },
+            children: tvItems.map((it, i) => tvPosterCard(it, "p-tv-" + index + "-" + i)),
+          }],
+        },
+      ],
+    };
+  }
   return {
     type: "Column", key: "rail-" + index, gap: 4,
     children: [
@@ -912,7 +1113,86 @@ function silverButton(key, label, iconName, onTap) {
   };
 }
 
+function tvHero(item, featured, picked, ui) {
+  const isSeries = item.kind === "series";
+  const target = targetFromItem(item);
+  const backdrop = item.backdrop || item.poster || "";
+  const title = clean(item.title || "Movie+", 200);
+  const rating = Number(item.rating) || 0;
+  const meta = [item.year || "", isSeries ? "Serie" : "Película", "Exclusivo Movie+", rating ? "★ " + rating.toFixed(1) : ""].filter(Boolean).join("  ·  ");
+  const thumbs = Array.isArray(featured) ? featured.slice(0, 5) : [];
+  const thumbsW = thumbs.length ? thumbs.length * 64 + (thumbs.length - 1) * 8 : 0;
+  return {
+    type: "Stack", key: "mp-hero-tv-" + String(picked || 0), h: 400, fill: true,
+    children: [
+      backdrop
+        ? { type: "Image", url: backdrop, positioned: FILL, h: 16, fit: "cover", alt: title, altEn: title }
+        : { type: "Image", url: ART.CINEMA_HALL, positioned: FILL, h: 16, fit: "cover", alt: title, altEn: title },
+      { type: "Image", url: ART.SHADE_HERO, positioned: FILL, h: 16, fit: "cover", alt: "" },
+      {
+        type: "Row", key: "hero-tv-top", positioned: { left: 48, right: 96, top: 24, height: 48 }, gap: 16, align: "center",
+        children: [
+          { type: "Image", url: ART.APP_ICON, w: 40, h: 40, aspect: "1:1", fit: "contain", alt: "Movie+" },
+          { type: "Image", url: ART.WORDMARK, w: 160, h: 40, aspect: "4:1", fit: "contain", alt: "Movie+", altEn: "Movie+" },
+          { type: "Spacer", weight: 1 },
+          searchButton(),
+          refreshButton(),
+        ],
+      },
+      {
+        type: "Row", key: "hero-tv-badges", positioned: { left: 48, right: "45%", top: 104, height: 40 }, gap: 12, align: "center",
+        children: [
+          badge("SALA MOVIE+", { color: "primary" }),
+          rating ? badge("★ " + rating.toFixed(1), { color: "primary" }) : null,
+          badge(isSeries ? "SERIE" : "PELÍCULA", { color: "primary" }),
+        ].filter(Boolean),
+      },
+      {
+        type: "Column", key: "hero-tv-text", positioned: { left: 48, right: "45%", bottom: 112 }, gap: 8,
+        children: [
+          text(title, title.length > 26 ? "h2" : "h1", { bold: true, maxLines: 2 }),
+          text(meta, "label", { color: "primary", bold: true, maxLines: 1 }),
+        ],
+      },
+      {
+        type: "Row", key: "hero-tv-actions", positioned: { left: 48, bottom: 32, height: 56 }, gap: 16, align: "center",
+        children: [
+          {
+            type: "Button", variant: "primary", icon: "play",
+            labelText: isSeries ? "Ver episodios" : "Ver ahora",
+            labelTextEn: isSeries ? "View episodes" : "Watch now",
+            onPressed: isSeries ? { event: "detail", arg: target } : { event: "play", arg: target },
+          },
+          {
+            type: "Button", variant: "secondary", icon: "info",
+            labelText: "Ver ficha", labelTextEn: "Details",
+            onPressed: { event: "detail", arg: target },
+          },
+        ],
+      },
+      ...(thumbs.length ? [{
+        type: "Row", key: "hero-tv-thumbs", positioned: { right: 48, bottom: 48, width: thumbsW, height: 96 }, gap: 8, align: "center",
+        children: thumbs.map((it, i) => {
+          const active = i === picked;
+          return {
+            type: "Stack", key: "hero-tv-dot-" + i, w: 64, h: 96,
+            onTap: { event: "heroPick", arg: String(i) },
+            border: { width: active ? 3 : 1, color: "primary" },
+            opacity: active ? 1 : 0.7,
+            children: [
+              it.poster
+                ? pic(it.poster, "2:3", { positioned: FILL, alt: it.title || "", altEn: it.title || "" })
+                : pic(ART.CINEMA_HALL, "2:3", { positioned: FILL, alt: "" }),
+            ],
+          };
+        }),
+      }] : []),
+    ],
+  };
+}
+
 function heroScene(item, featured, picked, ui) {
+  if (isTv(ui)) return tvHero(item, featured, picked, ui);
   const W = 412, H = 760;
   const isSeries = item.kind === "series";
   const target = targetFromItem(item);
@@ -980,14 +1260,15 @@ function heroScene(item, featured, picked, ui) {
   return scene("mp-hero-" + String(picked || 0), W, H, children);
 }
 
-function heroPager(featured, picked) {
+function heroPager(featured, picked, ui) {
   const items = Array.isArray(featured) ? featured.slice(0, 5) : [];
   if (!items.length) return null;
   const active = Math.max(0, Math.min(Number(picked) || 0, items.length - 1));
+  const tv = isTv(ui);
   return {
-    type: "Row", gap: 8, align: "center", padding: { left: 16, right: 16 },
+    type: "Row", gap: tv ? 16 : 8, align: "center", padding: { left: tv ? 48 : 16, right: tv ? 48 : 16 },
     children: [
-      { type: "Image", url: ART.TICKET, w: 48, h: 32, aspect: "3:2", fit: "contain", alt: "" },
+      { type: "Image", url: ART.TICKET, w: tv ? 64 : 48, h: tv ? 40 : 32, aspect: "3:2", fit: "contain", alt: "" },
       { type: "Spacer", weight: 1 },
       text(String(active + 1).padStart(2, "0") + " / " + String(items.length).padStart(2, "0"), "label", { color: "primary", bold: true }),
     ],
@@ -995,13 +1276,14 @@ function heroPager(featured, picked) {
 }
 
 function loadingView(ui) {
+  const tv = isTv(ui);
   return cinemaShell([
     cinemaTop(ui, null, null, [searchButton()]),
     {
-      type: "Stack", key: "mp-loading-art", h: 240, fill: true, radius: "large",
+      type: "Stack", key: "mp-loading-art", h: tv ? 320 : 240, fill: true, radius: "large",
       children: [
         { type: "Image", url: ART.CINEMA_HALL, positioned: FILL, h: 16, fit: "cover", alt: "Sala Movie+", altEn: "Movie+ hall" },
-        { type: "Image", url: ART.MARQUEE, positioned: { left: 16, right: 16, top: 48, height: 80 }, fit: "contain", alt: "Movie+" },
+        { type: "Image", url: ART.MARQUEE, positioned: tv ? { left: 96, right: 96, top: 64, height: 120 } : { left: 16, right: 16, top: 48, height: 80 }, fit: "contain", alt: "Movie+" },
         { type: "Image", url: ART.SEATS, positioned: { left: 0, right: 0, bottom: 0, height: 64 }, fit: "cover", alt: "" },
       ],
     },
@@ -1028,15 +1310,16 @@ function detailLoadingView(state, ui) {
   const isSeries = l.kind === "series";
   const sub = [isSeries ? "Serie" : "Película", String(l.year || "")].filter(Boolean).join(" · ");
   const backdrop = clean(l.backdrop, 500) || ART.CINEMA_HALL;
+  const tvL = isTv(ui);
   const tree = cinemaShell([
     cinemaTop(ui, backButton(), null, []),
     {
-      type: "Stack", key: "mp-detail-load-art", h: 240, fill: true, radius: "large",
+      type: "Stack", key: "mp-detail-load-art", h: tvL ? 320 : 240, fill: true, radius: "large",
       children: [
         { type: "Image", url: backdrop, positioned: FILL, h: 16, fit: "cover", alt: title, altEn: title },
         { type: "Image", url: ART.SHADE_HERO, positioned: FILL, h: 16, fit: "cover", alt: "" },
         {
-          type: "Column", positioned: { left: 16, right: 16, bottom: 16 }, gap: 4,
+          type: "Column", positioned: { left: tvL ? 48 : 16, right: tvL ? 48 : 16, bottom: 16 }, gap: 4,
           children: [
             text(title, title.length > 28 ? "h2" : "h1", { bold: true, maxLines: 2 }),
             sub ? text(sub, "caption", { color: "primary", bold: true }) : null,
@@ -1088,10 +1371,11 @@ function detailErrorView(state, ui) {
 }
 
 function emptyView(ui) {
+  const tv = isTv(ui);
   return cinemaShell([
     cinemaTop(ui, null, null, [refreshButton()]),
     {
-      type: "Stack", key: "mp-empty-art", h: 240, fill: true, radius: "large",
+      type: "Stack", key: "mp-empty-art", h: tv ? 320 : 240, fill: true, radius: "large",
       children: [
         { type: "Image", url: ART.CINEMA_HALL, positioned: FILL, h: 16, fit: "cover", alt: "Sala Movie+", altEn: "Movie+ hall" },
         { type: "Image", url: ART.SEATS, positioned: { left: 0, right: 0, bottom: 0, height: 64 }, fit: "cover", alt: "" },
@@ -1121,8 +1405,9 @@ function rowRef(row) {
 }
 
 function homeShell(content, ui) {
+  const tv = isTv(ui);
   const top = ui && ui.top > 0 ? 48 : 0;
-  const bottom = ui && ui.bottom > 0 ? 48 : 32;
+  const bottom = tv ? 48 : (ui && ui.bottom > 0 ? 48 : 32);
   return {
     type: "Scaffold",
     immersive: true,
@@ -1133,7 +1418,7 @@ function homeShell(content, ui) {
         {
           type: "SingleChildScrollView", positioned: FILL,
           children: [{
-            type: "Column", padding: { left: 0, right: 0, top, bottom }, gap: 12,
+            type: "Column", padding: { left: 0, right: 0, top, bottom }, gap: tv ? 24 : 12,
             children: content,
           }],
         },
@@ -1150,14 +1435,15 @@ function mainView(state, ui) {
   const featured = firstRow.items.slice(0, 5);
   const picked = Math.max(0, Math.min(Number(state.heroIndex) || 0, featured.length - 1));
   const hero = featured[picked] || state.hero || featured[0];
+  const tv = isTv(ui);
   const rails = rows
     .filter((row) => row && Array.isArray(row.items) && row.items.length)
-    .map((row, i) => customRail(row, i));
+    .map((row, i) => customRail(row, i, ui));
   return homeShell([
     heroScene(hero, featured, picked, ui),
-    heroPager(featured, picked),
+    heroPager(featured, picked, ui),
     ...rails,
-    { type: "Column", padding: { left: 16, right: 16, top: 8, bottom: 0 }, gap: 8, children: [
+    { type: "Column", padding: { left: tv ? 48 : 16, right: tv ? 48 : 16, top: 8, bottom: 0 }, gap: 8, children: [
       letter("L_BUTACA", { fill: true }),
       { type: "Row", gap: 12, align: "center", children: [
         { type: "Image", url: ART.POPCORN, w: 48, h: 64, aspect: "3:4", fit: "contain", alt: "" },
@@ -1170,18 +1456,18 @@ function mainView(state, ui) {
   ], ui);
 }
 
-function searchResultCard(item) {
+function searchResultCard(item, tv) {
   const target = targetFromItem(item);
   return {
     type: "Card", key: "res-" + String(item.id || ""),
-    variant: "filled", radius: "large", padding: 8, fill: true,
+    variant: "filled", radius: "large", padding: tv ? 12 : 8, fill: true,
     onTap: { event: "detail", arg: target },
     children: [{
-      type: "Row", gap: 12, align: "center",
+      type: "Row", gap: tv ? 16 : 12, align: "center",
       children: [
         item.poster
-          ? { type: "Image", url: item.poster, w: 48, h: 64, aspect: "2:3", fit: "cover", alt: item.title || "", altEn: item.title || "" }
-          : iconTile("movie", { w: 48, h: 64, radius: "medium" }),
+          ? { type: "Image", url: item.poster, w: tv ? 80 : 48, h: tv ? 120 : 64, aspect: "2:3", fit: "cover", alt: item.title || "", altEn: item.title || "" }
+          : iconTile("movie", { w: tv ? 80 : 48, h: tv ? 120 : 64, radius: "medium" }),
         {
           type: "Column", weight: 1, gap: 4,
           children: [
@@ -1203,16 +1489,17 @@ function searchResultCard(item) {
 }
 
 function searchView(state, ui) {
+  const tv = isTv(ui);
   const q = clean(state.searchQ, 120);
   const results = Array.isArray(state.searchResults) ? state.searchResults : [];
   const loading = !!state.searchLoading;
   const done = !!state.searchDone;
   const children = [
     {
-      type: "Stack", key: "mp-search-art", h: 120, fill: true, radius: "large",
+      type: "Stack", key: "mp-search-art", h: tv ? 160 : 120, fill: true, radius: "large",
       children: [
         { type: "Image", url: ART.CINEMA_HALL, positioned: FILL, h: 16, fit: "cover", alt: "" },
-        { type: "Image", url: ART.MARQUEE, positioned: { left: 24, right: 24, top: 24, height: 72 }, fit: "contain", alt: "Movie+" },
+        { type: "Image", url: ART.MARQUEE, positioned: tv ? { left: 160, right: 160, top: 24, height: 120 } : { left: 24, right: 24, top: 24, height: 72 }, fit: "contain", alt: "Movie+" },
       ],
     },
     {
@@ -1259,19 +1546,26 @@ function searchView(state, ui) {
       children: [{ type: "Row", gap: 12, align: "center", children: [icon("search", { color: "primary" }), text("Buscando en Movie+...", "p", { color: "muted" })] }],
     });
   } else if (done && results.length) {
-    children.push({
-      type: "Column", gap: 12,
+    const head = {
+      type: "Row", gap: 8, align: "center",
       children: [
-        {
-          type: "Row", gap: 8, align: "center",
-          children: [
-            text(results.length + (results.length === 1 ? " resultado" : " resultados") + " en Movie+", "label", { color: "primary", bold: true }),
-            { type: "Image", url: ART.GOLD_RULE, aspect: "5:1", fit: "contain", weight: 1, opacity: 0.8, alt: "" },
-          ],
-        },
-        ...results.slice(0, 40).map(searchResultCard),
+        text(results.length + (results.length === 1 ? " resultado" : " resultados") + " en Movie+", "label", { color: "primary", bold: true }),
+        { type: "Image", url: ART.GOLD_RULE, aspect: "5:1", fit: "contain", weight: 1, opacity: 0.8, alt: "" },
       ],
-    });
+    };
+    if (tv) {
+      // el GridView va directo al Column del shell: un nivel extra rebasa la profundidad 10 de Kino
+      children.push(head);
+      children.push({
+        type: "GridView", key: "search-grid", columns: { compact: 1, medium: 1, expanded: 2 }, gap: 12,
+        children: results.slice(0, 40).map((it) => searchResultCard(it, true)),
+      });
+    } else {
+      children.push({
+        type: "Column", gap: 12,
+        children: [head, ...results.slice(0, 40).map((it) => searchResultCard(it, false))],
+      });
+    }
   } else if (done && q) {
     children.push({
       type: "Card", variant: "outlined", radius: "large", padding: 24, fill: true,
@@ -1299,7 +1593,62 @@ function searchView(state, ui) {
   ], ui);
 }
 
-function detailHero(d) {
+function tvDetailHero(d) {
+  const isSeries = d.kind === "series";
+  const title = d.title || "Movie+";
+  const backdrop = d.backdrop || d.poster || ART.CINEMA_HALL;
+  const meta = [
+    d.year || "", d.runtime || "", isSeries ? "Solo en Movie+" : "Exclusivo Movie+",
+    d.vote && d.vote !== "0.0" ? "★ " + d.vote : "",
+  ].filter(Boolean).join("  ·  ");
+  return {
+    type: "Stack", key: "mp-detail-hero-tv", h: 400, fill: true,
+    children: [
+      { type: "Image", url: backdrop, positioned: FILL, h: 16, fit: "cover", alt: title, altEn: title },
+      { type: "Image", url: ART.SHADE_HERO, positioned: FILL, h: 16, fit: "cover", alt: "" },
+      {
+        type: "Row", key: "detail-tv-top", positioned: { left: 48, right: 96, top: 24, height: 48 }, gap: 16, align: "center",
+        children: [backButton(), { type: "Spacer", weight: 1 }, searchButton()],
+      },
+      {
+        type: "Row", key: "detail-tv-badges", positioned: { left: 48, right: "45%", bottom: 232, height: 40 }, gap: 12, align: "center",
+        children: [
+          badge(isSeries ? "SERIE" : "PELÍCULA", { color: "primary" }),
+          d.year ? badge(d.year, { color: "primary" }) : null,
+          d.vote && d.vote !== "0.0" ? badge("★ " + d.vote, { color: "primary" }) : null,
+        ].filter(Boolean),
+      },
+      {
+        type: "Column", key: "detail-tv-title", positioned: { left: 48, right: "45%", bottom: 112 }, gap: 8,
+        children: [
+          d.logo
+            ? { type: "Image", url: d.logo, h: 80, aspect: "4:1", fit: "contain", alt: title, altEn: title }
+            : text(title, "h1", { bold: true, maxLines: 2 }),
+          meta ? text(meta, "label", { color: "primary", bold: true, maxLines: 1 }) : null,
+        ].filter(Boolean),
+      },
+      {
+        type: "Row", key: "detail-tv-actions", positioned: { left: 48, bottom: 32, height: 56 }, gap: 16, align: "center",
+        children: [
+          {
+            type: "Button", variant: "primary", icon: "play",
+            labelText: isSeries ? "Reproducir T" + d.activeSeason : "Reproducir",
+            labelTextEn: isSeries ? "Play S" + d.activeSeason : "Play",
+            onPressed: { event: "play", arg: detailPlayTarget(d) },
+          },
+          {
+            type: "Button", variant: "secondary", icon: "movie",
+            labelText: "Tráiler", labelTextEn: "Trailer",
+            onPressed: { event: "trailer", arg: JSON.stringify({ tmdbId: d.tmdbId, kind: d.kind, title: d.title }) },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function detailHero(d, ui) {
+  if (isTv(ui)) return tvDetailHero(d);
   const W = 412, H = 480;
   const isSeries = d.kind === "series";
   const t = 12;
@@ -1385,25 +1734,16 @@ function detailView(state, ui) {
     : JSON.stringify({ tmdbId: d.tmdbId, kind: "movie", title: d.title, year: d.year, r: d.imdbId, durationSec: d.durationSec || 7200 });
   const mainLabel = isSeries && firstEp ? "Reproducir T" + d.activeSeason + " E" + firstEp.number : "Reproducir";
   const overviewLong = (d.overview || "").length > 260;
-  const nativeRef = JSON.stringify(withScope({
-    tmdbId: d.tmdbId, kind: isSeries ? "series" : "movie", title: d.title, year: d.year,
-    r: d.imdbId, durationSec: d.durationSec || 7200,
-  }));
-  const nativeKind = isSeries ? "series" : "movie";
-  const downloadGo = {
-    title: {
-      ref: nativeRef,
-      kind: nativeKind,
-      id: "tmdb-" + d.tmdbId,
-      title: d.title || "Movie+",
-    },
-  };
+  const downloadArg = JSON.stringify({
+    tmdbId: d.tmdbId, kind: isSeries ? "series" : "movie", title: d.title || "",
+    year: d.year || "", r: d.imdbId || "", durationSec: d.durationSec || 7200,
+  });
   const info = [
     {
       type: "Row", wrap: true, gap: 8, align: "center",
       children: [
         { type: "IconButton", icon: "heart", labelText: "Mi lista", labelTextEn: "My list", onPressed: { event: "fav", arg: JSON.stringify({ tmdbId: d.tmdbId, title: d.title }) } },
-        { type: "Button", variant: "secondary", labelText: "Descargar", labelTextEn: "Download", icon: "download", onPressed: { go: downloadGo } },
+        { type: "Button", variant: "secondary", labelText: "Descargar", labelTextEn: "Download", icon: "download", onPressed: { event: "download", arg: downloadArg } },
         text(mainLabel + " · " + (isSeries ? "Temporada " + d.activeSeason : "Película completa"), "caption", { color: "muted", maxLines: 1 }),
       ],
     },
@@ -1459,7 +1799,8 @@ function detailView(state, ui) {
       : null,
   ].filter(Boolean);
 
-  const blocks = [detailHero(d), { type: "Column", gap: 12, children: info }];
+  const tv = isTv(ui);
+  const blocks = [detailHero(d, ui), { type: "Column", gap: 12, children: info }];
 
   if (isSeries && d.seasons && d.seasons.length) {
     const eps = d.episodes || [];
@@ -1497,7 +1838,9 @@ function detailView(state, ui) {
           ],
         },
         ...(eps.length
-          ? eps.slice(0, 30).map((ep) => episodeCard(d, ep))
+          ? (tv
+            ? [{ type: "GridView", key: "eps-grid", columns: { compact: 1, medium: 1, expanded: 2 }, gap: 12, children: eps.slice(0, 30).map((ep) => episodeCard(d, ep)) }]
+            : eps.slice(0, 30).map((ep) => episodeCard(d, ep)))
           : [{ type: "Card", variant: "outlined", radius: "large", padding: 16, fill: true, border: { width: 1, color: "primary" }, children: [text("Sin episodios listados en TMDB para esta temporada.", "p", { color: "muted" })] }]),
       ],
     });
@@ -1511,15 +1854,15 @@ function detailView(state, ui) {
         {
           type: "SingleChildScrollView", direction: "horizontal",
           children: [{
-            type: "Row", gap: 12,
+            type: "Row", gap: tv ? 16 : 12,
             children: d.cast.slice(0, 12).map((c, i) => ({
-              type: "Column", key: "cast-" + (c.id || i), w: 80, gap: 4, align: "center",
+              type: "Column", key: "cast-" + (c.id || i), w: tv ? 120 : 80, gap: 4, align: "center",
               onTap: c.id ? { event: "person", arg: JSON.stringify({ id: c.id, name: c.name, photo: c.photo }) } : undefined,
               children: [
                 c.photo
-                  ? { type: "CircleAvatar", image: c.photo, radius: 30, labelText: c.name }
-                  : { type: "CircleAvatar", text: (c.name || "?").slice(0, 1), radius: 30, labelText: c.name },
-                text(c.name, "caption", { maxLines: 2, bold: true, textAlign: "center" }),
+                  ? { type: "CircleAvatar", image: c.photo, radius: tv ? 40 : 30, labelText: c.name }
+                  : { type: "CircleAvatar", text: (c.name || "?").slice(0, 1), radius: tv ? 40 : 30, labelText: c.name },
+                text(c.name, tv ? "label" : "caption", { maxLines: 2, bold: true, textAlign: "center" }),
                 c.role ? text(c.role, "caption", { color: "muted", maxLines: 2, textAlign: "center" }) : null,
                 c.id ? { type: "Row", gap: 4, align: "center", justify: "center", children: [
                   icon("movie", { color: "primary" }),
@@ -1541,7 +1884,12 @@ function detailView(state, ui) {
         goldRule(),
         {
           type: "SingleChildScrollView", direction: "horizontal",
-          children: [{ type: "Row", gap: 12, children: d.similar.slice(0, 10).map((it, i) => posterCard(it, "similar-" + i)) }],
+          children: [{
+            type: "Row", gap: tv ? 16 : 12,
+            children: tv
+              ? d.similar.slice(0, 10).map((it, i) => tvPosterCard(it, "similar-tv-" + i))
+              : d.similar.slice(0, 10).map((it, i) => posterCard(it, "similar-" + i)),
+          }],
         },
       ],
     });
@@ -1716,7 +2064,15 @@ export async function screen(ctx = {}) {
   await null;
   const { state = {}, route = {} } = ctx && typeof ctx === "object" ? ctx : {};
   const insets = ctx && ctx.insets && typeof ctx.insets === "object" ? ctx.insets : {};
-  const ui = { top: Number(insets.top) || 0, bottom: Number(insets.bottom) || 0 };
+  // Kino manda device en el contexto; kino.device queda como respaldo si el host no lo trae.
+  const device = ctx && typeof ctx.device === "string"
+    ? ctx.device
+    : (typeof kino !== "undefined" && kino && typeof kino.device === "string" ? kino.device : "");
+  const ui = {
+    top: Number(insets.top) || 0,
+    bottom: Number(insets.bottom) || 0,
+    tv: device === "tv",
+  };
   if (route.name === "detail") return detailView(state, ui);
   if (route.name === "search") return searchView(state, ui);
   if (route.name === "person" && state.person) return personView(state, ui);
@@ -1896,11 +2252,38 @@ export async function screenEvent({ name, arg, value, state = {}, route = {}, ca
       failed: !data,
       error: data && data.error ? String(data.error) : "",
     };
+    logEvent("copies", data ? "loaded" : "failed", {
+      tmdbId: ctx.tmdbId, kind: ctx.kind || "movie", count: copies.length,
+      noPlayable: meta.noPlayable, error: meta.error,
+    });
     return {
       sheet: {
         title: "Copias Movie+",
         titleEn: "Movie+ copies",
         body: copiesSheet(ctx, copies, meta),
+      },
+    };
+  }
+  if (name === "download") {
+    const a = parseRef(arg);
+    const tmdbId = Number(a.tmdbId) || 0;
+    const kind = a.kind === "series" || a.kind === "tv" ? "series" : "movie";
+    if (!tmdbId) {
+      logEvent("download", "reject", { reason: "missing_tmdb", kind: a.kind || "" });
+      return { toast: "Título no disponible" };
+    }
+    const ref = JSON.stringify(withScope({
+      tmdbId, kind, title: a.title || "", year: a.year || "",
+      r: a.r || "", durationSec: Number(a.durationSec) || 7200,
+    }));
+    const title = clean(a.title || "Movie+", 200);
+    logEvent("download", "go_native", {
+      tmdbId, kind, title, year: a.year || "", hasImdb: !!a.r,
+      durationSec: Number(a.durationSec) || 7200, refBytes: ref.length,
+    });
+    return {
+      go: {
+        title: { ref, kind, id: "tmdb-" + tmdbId, title },
       },
     };
   }
@@ -1922,10 +2305,16 @@ export async function screenEvent({ name, arg, value, state = {}, route = {}, ca
       season: Number(c.season) || 0,
       episode: Number(c.episode) || 0,
     });
+    const playRef = JSON.stringify(ref);
+    logEvent("pick", "go_play", {
+      tmdbId, kind: ref.kind, copyId: ref.copyId, quality: ref.quality,
+      variant: ref.variant, season: ref.season, episode: ref.episode,
+      durationSec: ref.durationSec, refBytes: playRef.length,
+    });
     return {
       go: {
         play: {
-          ref: JSON.stringify(ref),
+          ref: playRef,
           kind: ref.kind,
           id: "tmdb-" + tmdbId,
           title: clean(ref.title || ref.seriesTitle || "", 200),
