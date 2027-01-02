@@ -6,6 +6,11 @@
   "visualBrowser": true,
   "entry": "plugin.js",
   "icon": "icon.png",
+  "screenshots": [
+    "previews/1.jpg",
+    "previews/2.jpg",
+    "previews/3.jpg"
+  ],
   "description": "Sala Movie+: portada a sangre con medidores, placas inclinadas, letreros editoriales y ficha custom; arte propio y copias solo de Movie+.",
   "author": "JuandreXter",
   "homepage": "https://juandrexter.dev.ar",
