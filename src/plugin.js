@@ -1014,8 +1014,10 @@ function detailLoadingView(state, ui) {
       }],
     },
   ], ui);
-  // Kino avisa cuando la pantalla de carga ya está pintada y pide la ficha real.
+  // Kino avisa cuando la pantalla de carga ya está pintada; el timer es el respaldo
+  // para versiones donde lifecycle.ready no dispare (mismo evento, sin duplicar fetch).
   tree.lifecycle = { ready: "detailReady" };
+  tree.every = { ms: 1000, event: "detailReady" };
   return tree;
 }
 
@@ -1733,6 +1735,7 @@ export async function screenEvent({ name, arg, value, state = {}, route = {}, ca
     return { state: { detail: d, expanded: false }, route: { push: "detail" } };
   }
   if (name === "detailReady" || name === "detailRetry") {
+    if (state && state.detail && !state.detailError) return { state: { detail: state.detail, detailLoading: null, detailError: "", expanded: !!state.expanded } };
     const l = state && state.detailLoading && typeof state.detailLoading === "object" ? state.detailLoading : null;
     const id = Number(l && l.tmdbId) || 0;
     if (!id) return { state: { detail: null, detailLoading: null, detailError: "No se pudo cargar la ficha." } };

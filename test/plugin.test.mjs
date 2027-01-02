@@ -146,6 +146,9 @@ test("detail con lifecycle muestra loading y luego la ficha completa", async () 
   const check = checkScreenTree(loadingTree, "es");
   assert.equal(check.dropped.length, 0, check.dropped.join("; "));
   assert.equal(check.lifecycle.ready, "detailReady");
+  assert.equal(check.every.length, 1);
+  assert.equal(check.every[0].event, "detailReady");
+  assert.equal(check.every[0].ms, 1000);
   const loadingDump = JSON.stringify(loadingTree);
   assert.ok(loadingDump.includes("Abriendo ficha"));
   assert.ok(loadingDump.includes("Dune"));
