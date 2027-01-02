@@ -1385,11 +1385,25 @@ function detailView(state, ui) {
     : JSON.stringify({ tmdbId: d.tmdbId, kind: "movie", title: d.title, year: d.year, r: d.imdbId, durationSec: d.durationSec || 7200 });
   const mainLabel = isSeries && firstEp ? "Reproducir T" + d.activeSeason + " E" + firstEp.number : "Reproducir";
   const overviewLong = (d.overview || "").length > 260;
+  const nativeRef = JSON.stringify(withScope({
+    tmdbId: d.tmdbId, kind: isSeries ? "series" : "movie", title: d.title, year: d.year,
+    r: d.imdbId, durationSec: d.durationSec || 7200,
+  }));
+  const nativeKind = isSeries ? "series" : "movie";
+  const downloadGo = {
+    title: {
+      ref: nativeRef,
+      kind: nativeKind,
+      id: "tmdb-" + d.tmdbId,
+      title: d.title || "Movie+",
+    },
+  };
   const info = [
     {
       type: "Row", wrap: true, gap: 8, align: "center",
       children: [
         { type: "IconButton", icon: "heart", labelText: "Mi lista", labelTextEn: "My list", onPressed: { event: "fav", arg: JSON.stringify({ tmdbId: d.tmdbId, title: d.title }) } },
+        { type: "Button", variant: "secondary", labelText: "Descargar", labelTextEn: "Download", icon: "download", onPressed: { go: downloadGo } },
         text(mainLabel + " · " + (isSeries ? "Temporada " + d.activeSeason : "Película completa"), "caption", { color: "muted", maxLines: 1 }),
       ],
     },

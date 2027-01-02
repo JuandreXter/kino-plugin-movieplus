@@ -1,7 +1,7 @@
 {
   "id": "movieplus",
   "name": "Movie+",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "apiVersion": 40,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -21,6 +21,7 @@
     "browse",
     "episodes",
     "resolve",
+    "download",
     "externalResolve",
     "trailer"
   ],
@@ -83,6 +84,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "d2108d035ee7c0cef00339d21ec30ee885dd2e7f7019e2a5bc6c156fda0ee3cc0338b737d87fa5378b492aba1ee64bac63fe105c8955ef8d65c327e16d6b0b05"
+    "value": "5daf66e361263be6dc64a1d5499dc979fcd5c51d897933545abae3c15b54926281a90f5f8f148a46e49d3cc5fab0737f97543729f168cc4e81c046c49055ef03"
   }
 }

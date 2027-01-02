@@ -107,6 +107,8 @@ test("detail dibuja hero con backdrop, logo, Reproducir y Reparto", async () => 
   assert.equal(ev.route.push, "detail");
   assert.equal(ev.state.detail.backdrop, "https://image.tmdb.org/t/p/original/dune-back.jpg");
   const tree = await plugin.screen({ state: ev.state, route: { name: "detail" } });
+  const check = checkScreenTree(tree, "es");
+  assert.equal(check.dropped.length, 0, check.dropped.join("; "));
   const dump = JSON.stringify(tree);
   assert.ok(dump.includes("https://image.tmdb.org/t/p/original/dune-back.jpg"));
   assert.ok(dump.includes("https://image.tmdb.org/t/p/w500/dune-logo.png"));
@@ -114,7 +116,10 @@ test("detail dibuja hero con backdrop, logo, Reproducir y Reparto", async () => 
   assert.ok(dump.includes("Denis Villeneuve"));
   assert.ok(dump.includes("Timothée Chalamet"));
   assert.ok(dump.includes("Ciencia ficción"));
-  assert.equal(dump.includes('"go":{"title"'), false);
+  assert.ok(dump.includes('"go":{"title"'));
+  assert.ok(dump.includes("Descargar"));
+  assert.ok(dump.includes("suite:movieplus"));
+  assert.ok(manifest.capabilities.includes("download"));
   assert.ok(dump.length < 60000, "árbol demasiado grande: " + dump.length);
 });
 
