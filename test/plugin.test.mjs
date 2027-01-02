@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createKino } from "../../plugin/sdk/kino-shim.mjs";
 import { loadPlugin } from "../../plugin/sdk/sandbox.mjs";
+import { checkScreenTree } from "../../plugin/sdk/screen.mjs";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(path.join(DIR, "kino-plugin.json"), "utf8"));
@@ -115,6 +116,46 @@ test("detail dibuja hero con backdrop, logo, Reproducir y Reparto", async () => 
   assert.ok(dump.includes("Ciencia ficción"));
   assert.equal(dump.includes('"go":{"title"'), false);
   assert.ok(dump.length < 60000, "árbol demasiado grande: " + dump.length);
+});
+
+test("detail con lifecycle muestra loading y luego la ficha completa", async () => {
+  const fixture = {
+    "/movie/438631": {
+      id: 438631, title: "Dune", vote_average: 8.1, release_date: "2021-10-22", runtime: 155,
+      backdrop_path: "/dune-back.jpg", overview: "Paul Atreides viaja al planeta más peligroso del universo.",
+      genres: [{ name: "Ciencia ficción" }],
+    },
+    "/movie/438631/credits": {
+      crew: [{ job: "Director", name: "Denis Villeneuve" }],
+      cast: [{ id: 1190668, name: "Timothée Chalamet", character: "Paul", profile_path: "/tim.jpg" }],
+    },
+    "/movie/438631/images": { logos: [{ iso_639_1: "es", file_path: "/dune-logo.png" }] },
+    "/movie/438631/external_ids": { imdb_id: "tt1160419" },
+    "/movie/438631/recommendations": { results: [] },
+  };
+  const { plugin } = await makePlugin(fixture);
+  const ev = await plugin.screenEvent({
+    name: "detail",
+    arg: JSON.stringify({ tmdbId: 438631, kind: "movie", title: "Dune", year: "2021", backdrop: "https://image.tmdb.org/t/p/w1280/dune.jpg" }),
+    caps: ["lifecycle"],
+  });
+  assert.equal(ev.route.push, "detail");
+  assert.equal(ev.state.detail, null);
+  assert.equal(ev.state.detailLoading.title, "Dune");
+  const loadingTree = await plugin.screen({ state: ev.state, route: { name: "detail" } });
+  const check = checkScreenTree(loadingTree, "es");
+  assert.equal(check.dropped.length, 0, check.dropped.join("; "));
+  assert.equal(check.lifecycle.ready, "detailReady");
+  const loadingDump = JSON.stringify(loadingTree);
+  assert.ok(loadingDump.includes("Abriendo ficha"));
+  assert.ok(loadingDump.includes("Dune"));
+  const ready = await plugin.screenEvent({ name: "detailReady", state: ev.state, route: { name: "detail" } });
+  assert.equal(ready.state.detail.tmdbId, 438631);
+  assert.equal(ready.state.detail.title, "Dune");
+  const loaded = await plugin.screen({ state: ready.state, route: { name: "detail" } });
+  const loadedDump = JSON.stringify(loaded);
+  assert.ok(loadedDump.includes("Reproducir"));
+  assert.ok(loadedDump.includes("Timothée Chalamet"));
 });
 
 test("actor en la ficha abre su filmografía y filtra películas o series", async () => {

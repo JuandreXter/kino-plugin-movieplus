@@ -977,6 +977,69 @@ function loadingView(ui) {
   ], ui);
 }
 
+function detailLoadingView(state, ui) {
+  const l = state && state.detailLoading && typeof state.detailLoading === "object" ? state.detailLoading : {};
+  const title = clean(l.title, 120) || "Preparando función";
+  const isSeries = l.kind === "series";
+  const sub = [isSeries ? "Serie" : "Película", String(l.year || "")].filter(Boolean).join(" · ");
+  const backdrop = clean(l.backdrop, 500) || ART.CINEMA_HALL;
+  const tree = cinemaShell([
+    cinemaTop(ui, backButton(), null, []),
+    {
+      type: "Stack", key: "mp-detail-load-art", h: 240, fill: true, radius: "large",
+      children: [
+        { type: "Image", url: backdrop, positioned: FILL, h: 16, fit: "cover", alt: title, altEn: title },
+        { type: "Image", url: ART.SHADE_HERO, positioned: FILL, h: 16, fit: "cover", alt: "" },
+        {
+          type: "Column", positioned: { left: 16, right: 16, bottom: 16 }, gap: 4,
+          children: [
+            text(title, title.length > 28 ? "h2" : "h1", { bold: true, maxLines: 2 }),
+            sub ? text(sub, "caption", { color: "primary", bold: true }) : null,
+          ].filter(Boolean),
+        },
+      ],
+    },
+    {
+      type: "Card", variant: "filled", radius: "large", padding: 24, fill: true,
+      border: { width: 1, color: "primary" },
+      children: [{
+        type: "Column", gap: 12, align: "center",
+        children: [
+          { type: "Image", url: ART.REEL, w: 64, h: 64, aspect: "1:1", fit: "contain", alt: "" },
+          { type: "CircularProgressIndicator", text: "Abriendo ficha..." },
+          text("Preparando la función...", "p", { color: "muted", textAlign: "center" }),
+          goldRule(),
+          text("Cargando reparto, sinopsis y copias disponibles", "caption", { color: "primary", textAlign: "center" }),
+        ],
+      }],
+    },
+  ], ui);
+  // Kino avisa cuando la pantalla de carga ya está pintada y pide la ficha real.
+  tree.lifecycle = { ready: "detailReady" };
+  return tree;
+}
+
+function detailErrorView(state, ui) {
+  const l = state && state.detailLoading && typeof state.detailLoading === "object" ? state.detailLoading : {};
+  const title = clean(l.title, 120) || "No se pudo cargar la ficha";
+  return cinemaShell([
+    cinemaTop(ui, backButton(), null, []),
+    {
+      type: "Card", variant: "filled", radius: "large", padding: 24, fill: true,
+      border: { width: 1, color: "primary" },
+      children: [{
+        type: "Column", gap: 12, align: "center",
+        children: [
+          iconTile("warning", { w: 48, h: 48 }),
+          text(title, "h3", { bold: true, textAlign: "center", maxLines: 2 }),
+          text(String(state && state.detailError || "Revisa tu conexión e inténtalo de nuevo."), "p", { color: "muted", textAlign: "center" }),
+          { type: "Button", variant: "primary", labelText: "Reintentar", labelTextEn: "Retry", icon: "refresh", onPressed: { event: "detailRetry" } },
+        ],
+      }],
+    },
+  ], ui);
+}
+
 function emptyView(ui) {
   return cinemaShell([
     cinemaTop(ui, null, null, [refreshButton()]),
@@ -1267,7 +1330,7 @@ function episodeCard(d, ep) {
 
 function detailView(state, ui) {
   const d = state.detail;
-  if (!d) return loadingView(ui);
+  if (!d) return state.detailError ? detailErrorView(state, ui) : detailLoadingView(state, ui);
   const isSeries = d.kind === "series";
   const firstEp = d.episodes && d.episodes.length ? d.episodes[0] : null;
   const mainTarget = isSeries && firstEp
@@ -1593,17 +1656,34 @@ export async function screen(ctx = {}) {
   const { state = {}, route = {} } = ctx && typeof ctx === "object" ? ctx : {};
   const insets = ctx && ctx.insets && typeof ctx.insets === "object" ? ctx.insets : {};
   const ui = { top: Number(insets.top) || 0, bottom: Number(insets.bottom) || 0 };
-  if (route.name === "detail" && state.detail) return detailView(state, ui);
+  if (route.name === "detail") return detailView(state, ui);
   if (route.name === "search") return searchView(state, ui);
   if (route.name === "person" && state.person) return personView(state, ui);
   return mainView(state, ui);
 }
 
-export async function screenEvent({ name, arg, value, state = {}, route = {} } = {}) {
+export async function screenEvent({ name, arg, value, state = {}, route = {}, caps = [] } = {}) {
   await null;
+  const hasLifecycle = Array.isArray(caps) && caps.includes("lifecycle");
   if (name === "open") {
     const a = parseRef(route.args || state.openArgs || "{}");
     if (a && a.tmdbId) {
+      if (hasLifecycle) {
+        return {
+          state: {
+            detail: null, detailError: "", expanded: false,
+            detailLoading: {
+              tmdbId: Number(a.tmdbId) || 0,
+              kind: a.kind === "series" || a.kind === "tv" ? "series" : "movie",
+              season: Number(a.season) || 1,
+              title: clean(a.title, 200),
+              year: String(a.year || "").slice(0, 4),
+              backdrop: clean(a.backdrop, 500),
+            },
+          },
+          route: { push: "detail" },
+        };
+      }
       const d = await detail(a.tmdbId, a.kind || "movie", a.season || 1);
       return { state: { detail: d, expanded: false }, route: { push: "detail" } };
     }
@@ -1633,8 +1713,35 @@ export async function screenEvent({ name, arg, value, state = {}, route = {} } =
     const a = parseRef(arg);
     const id = Number(a.tmdbId) || 0;
     if (!id) return { toast: "Título no disponible" };
+    if (hasLifecycle) {
+      return {
+        state: {
+          detail: null, detailError: "", expanded: false,
+          detailLoading: {
+            tmdbId: id,
+            kind: a.kind === "series" || a.kind === "tv" ? "series" : "movie",
+            season: Number(a.season) || 1,
+            title: clean(a.title, 200),
+            year: String(a.year || "").slice(0, 4),
+            backdrop: clean(a.backdrop, 500),
+          },
+        },
+        route: { push: "detail" },
+      };
+    }
     const d = await detail(id, a.kind || "movie", a.season || 1);
     return { state: { detail: d, expanded: false }, route: { push: "detail" } };
+  }
+  if (name === "detailReady" || name === "detailRetry") {
+    const l = state && state.detailLoading && typeof state.detailLoading === "object" ? state.detailLoading : null;
+    const id = Number(l && l.tmdbId) || 0;
+    if (!id) return { state: { detail: null, detailLoading: null, detailError: "No se pudo cargar la ficha." } };
+    try {
+      const d = await detail(id, l.kind === "series" ? "series" : "movie", Number(l.season) || 1);
+      return { state: { detail: d, detailLoading: null, detailError: "", expanded: false } };
+    } catch (_) {
+      return { state: { detail: null, detailLoading: l, detailError: "Revisa tu conexión e inténtalo de nuevo." } };
+    }
   }
   if (name === "toggleMore") return { state: { expanded: !state.expanded } };
   if (name === "person") {
