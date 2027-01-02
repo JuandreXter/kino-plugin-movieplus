@@ -108,7 +108,8 @@ def wordmark() -> Image.Image:
 
 
 def badge_logo() -> Image.Image:
-    src = Image.open(ROOT / "icon.png").convert("RGBA")
+    # icon.png es opaco (fondo negro para el tema claro de Kino); la screen usa la fuente transparente.
+    src = Image.open(HERE / "icon_transparent.png").convert("RGBA")
     return src.resize((128, 128), Image.LANCZOS)
 
 

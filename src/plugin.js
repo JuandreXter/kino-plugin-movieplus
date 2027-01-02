@@ -5,6 +5,12 @@ const PROTOCOL = "juanresolve-local";
 const SCOPE = "movieplus";
 const COPY = "suite:movieplus";
 const ART = /*__ART__*/ {};
+const LINK_SITE = "https://juandrexter.dev.ar";
+const LINK_UA = "KinoVisualBrowser/1.0";
+const ST_INSTALL = "mp_install_id";
+const ST_WIZARD = "mp_wizard";
+const ST_TOKENS = "mp_link_tokens";
+const ST_LEGACY = "mp_link_legacy";
 
 // Registro estructurado en una línea; nunca incluye tokens, secretos ni el ref completo.
 function logEvent(area, event, data) {
@@ -23,6 +29,82 @@ function logEvent(area, event, data) {
   } catch (_) {}
 }
 
+function stGet(key) {
+  try { return kino.storage.get(key); } catch (_) { return null; }
+}
+
+function stSet(key, value) {
+  try { kino.storage.set(key, String(value)); return true; } catch (_) { return false; }
+}
+
+function stDel(key) {
+  try { if (typeof kino.storage.delete === "function") kino.storage.delete(key); } catch (_) {}
+}
+
+function installId() {
+  let id = stGet(ST_INSTALL);
+  if (!id || !/^[0-9a-f]{16,64}$/.test(String(id))) {
+    id = kino.crypto.randomBytes(16);
+    stSet(ST_INSTALL, id);
+  }
+  return String(id);
+}
+
+function linkProof() {
+  try { return kino.secret("linkProof"); } catch (_) { return ""; }
+}
+
+// Mismo HMAC que valida el worker: la prueba nunca lleva el secreto, solo su firma.
+function browserProof(linkId, id) {
+  return kino.crypto.hmac("sha256", linkProof(), "jrle-link-v1|" + linkId + "|" + id);
+}
+
+function tvCodeFor(linkId, id, nonce) {
+  const hex = kino.crypto.hmac("sha256", linkProof(), "jrle-tv-code-v1|" + linkId + "|" + id + "|" + nonce);
+  const n = parseInt(hex.slice(0, 12), 16) % 100000000;
+  return String(n).padStart(8, "0");
+}
+
+function tvCompleteProof(linkId, activationCode) {
+  return kino.crypto.hmac("sha256", linkProof(), "jrle-tv-complete-v1|" + linkId + "|" + activationCode);
+}
+
+function readTokens() {
+  try {
+    const t = JSON.parse(stGet(ST_TOKENS) || "null");
+    return t && typeof t === "object" ? t : null;
+  } catch (_) { return null; }
+}
+
+function saveTokens(data) {
+  const prev = readTokens() || {};
+  const now = Date.now();
+  const next = {
+    installId: installId(),
+    accessToken: String(data.accessToken || prev.accessToken || ""),
+    accessExp: now + (Number(data.accessExpiresInMs) || 1800000),
+    refreshToken: String(data.refreshToken || prev.refreshToken || ""),
+    refreshExp: now + (Number(data.refreshExpiresInMs) || 15552000000),
+  };
+  stSet(ST_TOKENS, JSON.stringify(next));
+  return next;
+}
+
+function hasLink() {
+  if (stGet(ST_LEGACY) === "1") return true;
+  const t = readTokens();
+  if (!t) return false;
+  return !!(t.refreshToken && Number(t.refreshExp) > Date.now())
+    || !!(t.accessToken && Number(t.accessExp) > Date.now());
+}
+
+function wizardStep() {
+  const raw = String(stGet(ST_WIZARD) || "");
+  return ["part1", "part2", "part2b", "part3", "ready", "done"].includes(raw) ? raw : "part1";
+}
+
+function setWizard(step) { stSet(ST_WIZARD, step); }
+
 function proxyToken() {
   try {
     return kino.secret("proxyToken");
@@ -31,11 +113,13 @@ function proxyToken() {
   }
 }
 
-async function worker(path, body) {
+async function worker(path, body, retried) {
   const started = Date.now();
   const tok = proxyToken();
   const headers = { "Content-Type": "application/json" };
   if (tok) headers["X-Proxy-Token"] = tok;
+  const tokens = path.startsWith("/link/") ? null : readTokens();
+  if (tokens && tokens.accessToken) headers.Authorization = "Bearer " + tokens.accessToken;
   let res = null;
   try {
     res = await kino.fetch(API + path, {
@@ -53,7 +137,12 @@ async function worker(path, body) {
   }
   const ms = Date.now() - started;
   if (!res || !res.ok) {
-    logEvent("worker", "http_error", { path, status: res ? res.status : 0, ms });
+    const status = res ? res.status : 0;
+    if (status === 401 && !retried && !path.startsWith("/link/") && tokens && tokens.refreshToken) {
+      logEvent("worker", "refresh_try", { path, status });
+      if (await refreshLink()) return worker(path, body, true);
+    }
+    logEvent("worker", "http_error", { path, status, ms });
     return null;
   }
   try {
@@ -67,6 +156,16 @@ async function worker(path, body) {
     });
     return null;
   }
+}
+
+async function refreshLink() {
+  const t = readTokens();
+  if (!t || !t.refreshToken) return false;
+  const data = await worker("/link/refresh", { installId: installId(), plugin: SCOPE, refreshToken: t.refreshToken });
+  if (!data || data.ok !== true || !data.accessToken) return false;
+  saveTokens(data);
+  logEvent("link", "refreshed", {});
+  return true;
 }
 
 function itemKind(it) {
@@ -280,21 +379,35 @@ async function detail(tmdbId, kind, season) {
   };
 }
 
+const ROW_LIMIT = 12;
+
 export async function home() {
-  const [trending, movies, series, now, top] = await Promise.all([
+  const [trending, movies, series, now, top, anime, animeMovies, animeTop, doramas, doramasTop] = await Promise.all([
     tmdb("/trending/all/week"),
     tmdb("/movie/popular"),
     tmdb("/tv/popular"),
     tmdb("/movie/now_playing"),
     tmdb("/movie/top_rated"),
+    tmdb("/discover/tv", { with_genres: "16", with_original_language: "ja", sort_by: "popularity.desc" }),
+    tmdb("/discover/movie", { with_genres: "16", with_original_language: "ja", sort_by: "popularity.desc" }),
+    tmdb("/discover/tv", { with_genres: "16", with_original_language: "ja", sort_by: "vote_count.desc" }),
+    tmdb("/discover/tv", { with_original_language: "ko", sort_by: "popularity.desc" }),
+    tmdb("/discover/tv", { with_original_language: "ko", sort_by: "vote_count.desc" }),
   ]);
+  const take = (data) => (Array.isArray(data && data.results) ? data.results : []).slice(0, ROW_LIMIT);
   let rows = [
-    { id: "mp-trending", title: "Tendencias", items: (trending.results || []).slice(0, 20).map((t) => toItem(t)) },
-    { id: "mp-now", title: "En cartelera", items: (now.results || []).slice(0, 20).map((t) => toItem(t, "movie")) },
-    { id: "mp-movies", title: "Películas", items: (movies.results || []).slice(0, 20).map((t) => toItem(t, "movie")) },
-    { id: "mp-series", title: "Series", items: (series.results || []).slice(0, 20).map((t) => toItem(t, "series")) },
-    { id: "mp-top", title: "Mejor valoradas", items: (top.results || []).slice(0, 20).map((t) => toItem(t, "movie")) },
+    { id: "mp-trending", title: "Tendencias", items: take(trending).map((t) => toItem(t)) },
+    { id: "mp-now", title: "En cartelera", items: take(now).map((t) => toItem(t, "movie")) },
+    { id: "mp-movies", title: "Películas", items: take(movies).map((t) => toItem(t, "movie")) },
+    { id: "mp-series", title: "Series", items: take(series).map((t) => toItem(t, "series")) },
+    { id: "mp-anime", title: "Anime", items: take(anime).map((t) => toItem(t, "series")) },
+    { id: "mp-anime-movies", title: "Películas anime", items: take(animeMovies).map((t) => toItem(t, "movie")) },
+    { id: "mp-doramas", title: "Doramas", items: take(doramas).map((t) => toItem(t, "series")) },
+    { id: "mp-top", title: "Mejor valoradas", items: take(top).map((t) => toItem(t, "movie")) },
+    { id: "mp-anime-top", title: "Anime mejor valorado", items: take(animeTop).map((t) => toItem(t, "series")) },
+    { id: "mp-doramas-top", title: "Doramas mejor valorados", items: take(doramasTop).map((t) => toItem(t, "series")) },
   ].filter((r) => r.items.length);
+  rows = rows.map((r) => ({ ...r, ref: rowRef(r) }));
   // Solo títulos con copias reales en Movie+: nada sin copias en hero, filas ni destacados.
   const all = rows.flatMap((r) => r.items);
   const map = await availabilityMap(all);
@@ -302,13 +415,27 @@ export async function home() {
   return rows;
 }
 
+const SECTION_TABS = [
+  { id: "todo", label: "Todo" },
+  { id: "pelis", label: "Películas" },
+  { id: "series", label: "Series" },
+  { id: "anime", label: "Anime" },
+  { id: "doramas", label: "Doramas" },
+];
+
+const TAB_ROWS = {
+  pelis: ["mp-movies", "mp-now", "mp-anime-movies", "mp-top"],
+  series: ["mp-series"],
+  anime: ["mp-anime", "mp-anime-movies", "mp-anime-top"],
+  doramas: ["mp-doramas", "mp-doramas-top"],
+};
+
 export async function section({ tab } = {}) {
-  const tabs = [{ id: "todo", label: "Todo" }, { id: "pelis", label: "Películas" }, { id: "series", label: "Series" }];
+  const tabs = SECTION_TABS;
   const chosen = tabs.some((t) => t.id === tab) ? tab : "todo";
   const rows = await home();
-  const picked = chosen === "todo" ? rows : rows.filter((r) =>
-    (chosen === "pelis" && (r.id === "mp-movies" || r.id === "mp-now" || r.id === "mp-top")) ||
-    (chosen === "series" && r.id === "mp-series"));
+  const ids = TAB_ROWS[chosen];
+  const picked = chosen === "todo" ? rows : rows.filter((r) => ids.includes(r.id));
   const first = picked.find((r) => r.items.length);
   return {
     tabs,
@@ -334,9 +461,15 @@ export async function search({ q } = {}) {
 export async function browse(ref = "{}", cursor = null) {
   await null;
   const o = parseRef(ref);
-  const p = o.kind === "series" ? "/discover/tv" : "/discover/movie";
-  const data = await tmdb(p, { sort_by: "popularity.desc" });
-  return { items: await filterAvailable((data.results || []).slice(0, 30).map((t) => toItem(t, o.kind))) };
+  const kind = o.kind === "series" ? "series" : "movie";
+  const p = kind === "series" ? "/discover/tv" : "/discover/movie";
+  const page = Math.max(1, Math.min(20, Number(cursor) || 1));
+  const params = { sort_by: clean(o.sort, 40) || "popularity.desc", page };
+  if (o.genre) params.with_genres = String(o.genre).replace(/[^0-9,]/g, "").slice(0, 24);
+  if (o.language) params.with_original_language = String(o.language).replace(/[^a-z]/g, "").slice(0, 8);
+  const data = await tmdb(p, params);
+  const items = (data.results || []).slice(0, 30).map((t) => toItem(t, kind));
+  return { items: await filterAvailable(items) };
 }
 
 export async function episodes(ref = "{}") {
@@ -492,10 +625,6 @@ function marqueeTitle() {
   };
 }
 
-function goldRule() {
-  return { type: "Image", url: ART.GOLD_RULE, aspect: "5:1", fit: "contain", fill: true, opacity: 0.9, alt: "" };
-}
-
 function filmStrip(extra) {
   return { type: "Image", url: ART.FILM_PERF, aspect: "5:1", fit: "cover", fill: true, opacity: 0.72, alt: "", ...(extra || {}) };
 }
@@ -512,7 +641,6 @@ function scrim(extra) {
 function cinemaBackdrop(opacity) {
   return [
     { type: "Image", url: ART.CINEMA_BG, positioned: FILL, h: 16, fit: "cover", opacity: opacity == null ? 0.8 : opacity, alt: "" },
-    { type: "Image", url: ART.SPOTLIGHT, positioned: { top: 0, right: 0, width: 240, height: 240 }, fit: "contain", opacity: 0.6, alt: "" },
   ];
 }
 
@@ -870,7 +998,6 @@ function personView(state, ui) {
         text(p.biography, "caption", { color: "muted", maxLines: 4 }),
       ] }],
     } : null,
-    goldRule(),
     {
       type: "Row", wrap: true, gap: 8, align: "center",
       children: [filterButton("todo", "Todo"), filterButton("movie", "Películas"), filterButton("series", "Series")],
@@ -879,7 +1006,6 @@ function personView(state, ui) {
       type: "Row", gap: 8, align: "center",
       children: [
         text(list.length + (list.length === 1 ? " título" : " títulos") + " en la filmografía", "label", { color: "primary", bold: true, maxLines: 2 }),
-        { type: "Image", url: ART.GOLD_RULE, aspect: "5:1", fit: "contain", weight: 1, opacity: 0.8, alt: "" },
       ],
     },
     ...(shown.length
@@ -1251,7 +1377,6 @@ function loadingView(ui) {
           { type: "Image", url: ART.REEL, w: 64, h: 64, aspect: "1:1", fit: "contain", alt: "" },
           text("Cargando cartelera...", "h3", { bold: true, textAlign: "center" }),
           text("Preparando la sala Movie+ para ti.", "p", { color: "muted", textAlign: "center" }),
-          goldRule(),
           text("Películas y series · copias verificadas · solo Movie+", "caption", { color: "primary", textAlign: "center" }),
         ],
       }],
@@ -1291,7 +1416,6 @@ function detailLoadingView(state, ui) {
           { type: "Image", url: ART.REEL, w: 64, h: 64, aspect: "1:1", fit: "contain", alt: "" },
           { type: "CircularProgressIndicator", text: "Abriendo ficha..." },
           text("Preparando la función...", "p", { color: "muted", textAlign: "center" }),
-          goldRule(),
           text("Cargando reparto, sinopsis y copias disponibles", "caption", { color: "primary", textAlign: "center" }),
         ],
       }],
@@ -1353,10 +1477,21 @@ function emptyView(ui) {
   ], ui);
 }
 
+const ROW_REFS = {
+  "mp-series": { kind: "series" },
+  "mp-movies": { kind: "movie" },
+  "mp-now": { kind: "movie" },
+  "mp-top": { kind: "movie" },
+  "mp-anime": { kind: "series", genre: "16", language: "ja" },
+  "mp-anime-movies": { kind: "movie", genre: "16", language: "ja" },
+  "mp-anime-top": { kind: "series", genre: "16", language: "ja", sort: "vote_count.desc" },
+  "mp-doramas": { kind: "series", language: "ko" },
+  "mp-doramas-top": { kind: "series", language: "ko", sort: "vote_count.desc" },
+};
+
 function rowRef(row) {
-  if (row.id === "mp-series") return JSON.stringify({ v: 1, kind: "series" });
-  if (row.id === "mp-movies" || row.id === "mp-now" || row.id === "mp-top") return JSON.stringify({ v: 1, kind: "movie" });
-  return "";
+  const r = row && ROW_REFS[row.id];
+  return r ? JSON.stringify({ v: 1, ...r }) : "";
 }
 
 function homeShell(content, ui) {
@@ -1473,7 +1608,6 @@ function searchView(state, ui) {
               ] },
             ],
           },
-          goldRule(),
           {
             type: "TextField", key: "q", kind: "search",
             labelText: "Buscar en Movie+", labelTextEn: "Search Movie+",
@@ -1505,7 +1639,6 @@ function searchView(state, ui) {
       type: "Row", gap: 8, align: "center",
       children: [
         text(results.length + (results.length === 1 ? " resultado" : " resultados") + " en Movie+", "label", { color: "primary", bold: true }),
-        { type: "Image", url: ART.GOLD_RULE, aspect: "5:1", fit: "contain", weight: 1, opacity: 0.8, alt: "" },
       ],
     };
     if (tv) {
@@ -1562,10 +1695,6 @@ function tvDetailHero(d) {
       { type: "Image", url: backdrop, positioned: FILL, h: 16, fit: "cover", alt: title, altEn: title },
       { type: "Image", url: ART.SHADE_HERO, positioned: FILL, h: 16, fit: "cover", alt: "" },
       {
-        type: "Row", key: "detail-tv-top", positioned: { left: 48, right: 96, top: 24, height: 48 }, gap: 16, align: "center",
-        children: [backButton(), { type: "Spacer", weight: 1 }, searchButton()],
-      },
-      {
         type: "Row", key: "detail-tv-badges", positioned: { left: 48, right: "45%", bottom: 232, height: 40 }, gap: 12, align: "center",
         children: [
           badge(isSeries ? "SERIE" : "PELÍCULA", { color: "primary" }),
@@ -1610,10 +1739,6 @@ function detailHero(d, ui) {
   const children = [
     box(d.backdrop || d.poster || ART.CINEMA_HALL, 0, 0, W, H, W, H, { focus: "top", alt: d.title || "", altEn: d.title || "" }),
     box(ART.SHADE_HERO, 0, 0, W, H, W, H, { fit: "cover" }),
-    {
-      type: "Row", key: "detail-top", positioned: place(10, 6 + t, 280, 44, W, H), gap: 8, align: "center",
-      children: [backButton(), { type: "Spacer", weight: 1 }, searchButton()],
-    },
     {
       type: "Row", key: "detail-badges", positioned: place(16, 286, 320, 32, W, H), gap: 8, align: "center",
       children: [
@@ -1732,7 +1857,6 @@ function detailView(state, ui) {
             type: "Column", gap: 8,
             children: [
               { type: "Row", gap: 8, align: "center", children: [icon("info", { color: "primary" }), text("Sinopsis", "label", { color: "primary", bold: true })] },
-              goldRule(),
               text(d.overview, "p", overviewLong && !state.expanded ? { maxLines: 6 } : {}),
               overviewLong
                 ? { type: "Button", variant: "text", labelText: state.expanded ? "Menos" : "Más", labelTextEn: state.expanded ? "Less" : "More", onPressed: { event: "toggleMore" } }
@@ -1781,7 +1905,6 @@ function detailView(state, ui) {
             onPressed: { event: "season", arg: String(s.number) },
           })),
         },
-        goldRule(),
         {
           type: "Row", gap: 8, align: "center",
           children: [
@@ -1836,7 +1959,6 @@ function detailView(state, ui) {
       type: "Column", gap: 12,
       children: [
         sectionHead("bolt", "También en Movie+", "Sigue con la próxima función"),
-        goldRule(),
         {
           type: "SingleChildScrollView", direction: "horizontal",
           children: [{
@@ -1856,12 +1978,248 @@ function detailView(state, ui) {
   ], ui);
 }
 
+function authCard(children) {
+  const inner = Array.isArray(children) ? children : [children];
+  return {
+    type: "Card", variant: "filled", radius: "large", padding: 16, fill: true,
+    border: { width: 1, color: "primary" },
+    children: [{ type: "Column", gap: 12, fill: true, children: inner.flatMap((n) => (n && n.type === "Column" && Array.isArray(n.children) ? n.children : [n])) }],
+  };
+}
+
+function wizardHero(title, subtitle) {
+  return [
+    { type: "Image", url: ART.MARQUEE, aspect: "4:1", fit: "contain", fill: true, alt: "Movie+", altEn: "Movie+" },
+    text(title, "h2", { bold: true, textAlign: "center", maxLines: 2 }),
+    text(subtitle, "p", { color: "primary", textAlign: "center", maxLines: 3 }),
+  ];
+}
+
+function wizardView(state, ui, step) {
+  const tv = isTv(ui);
+  const v = state && state.verify && typeof state.verify === "object" ? state.verify : {};
+  const wrap = (label, children) => cinemaShell([
+    cinemaTop(ui, null, null, []),
+    {
+      type: "Column", key: "mp-wizard", gap: tv ? 16 : 12,
+      children: [
+        { type: "Row", gap: 8, align: "center", children: [badge(label, { color: "primary" }), { type: "Spacer", weight: 1 }] },
+        ...children,
+      ],
+    },
+  ], ui);
+
+  if (step === "part1") {
+    return wrap("CONFIGURACIÓN", [
+      ...wizardHero("Configuremos Movie+!", "Te guiaré en el setup"),
+      authCard({
+        type: "Column", gap: 12,
+        children: [
+          text("Solo toma unos segundos: instala JRLE, prepáralo para segundo plano y verifica este dispositivo.", "p", { color: "muted" }),
+          { type: "Button", variant: "primary", icon: "play", labelText: "Iniciar", labelTextEn: "Start", onPressed: { event: "wizardStart" } },
+        ],
+      }),
+    ]);
+  }
+
+  if (step === "part2") {
+    return wrap("PASO 1 DE 3", [
+      ...wizardHero("Paso 1: JRLE", "Instala JRLE para usar Movie+"),
+      authCard({
+        type: "Column", gap: 12,
+        children: [
+          text("JRLE permite a Movie+ acceder al contenido de calidad", "p"),
+          text("Descarga e instala JRLE en este dispositivo y luego vuelve aquí.", "caption", { color: "muted" }),
+          { type: "Button", variant: "primary", icon: "download", labelText: "Instalar", labelTextEn: "Install", onPressed: { event: "wizardInstall" } },
+          { type: "Button", variant: "secondary", icon: "check", labelText: "Ya lo tengo", labelTextEn: "I have it", onPressed: { event: "wizardJrleDone" } },
+        ],
+      }),
+    ]);
+  }
+
+  if (step === "part2b") {
+    return wrap("PASO 2 DE 3", [
+      ...wizardHero("Paso 2: Segundo plano", "JRLE debe seguir activo para contribuir"),
+      authCard({
+        type: "Column", gap: 8,
+        children: [
+          text("Desactiva la optimización de batería de JRLE y permite sus notificaciones para que siga contribuyendo en segundo plano.", "p"),
+          { type: "Row", gap: 8, align: "start", children: [icon("settings", { color: "primary" }), text("1. Ajustes de Android → Aplicaciones → JRLE → Batería → Sin restricciones.", "caption")] },
+          { type: "Row", gap: 8, align: "start", children: [icon("notifications", { color: "primary" }), text("2. Ajustes de Android → Aplicaciones → JRLE → Notificaciones → Permitir.", "caption")] },
+          { type: "Row", gap: 8, align: "start", children: [icon("bolt", { color: "primary" }), text("3. En Recientes, mantén JRLE abierto o fijado para que no se cierre.", "caption")] },
+          { type: "Button", variant: "primary", icon: "check", labelText: "Ya lo configuré", labelTextEn: "Done", onPressed: { event: "wizardBgDone" } },
+        ],
+      }),
+    ]);
+  }
+
+  if (step === "ready") {
+    return wrap("LISTO", [
+      ...wizardHero("Funcional!", "JRLE está funcionando en tu dispositivo!"),
+      authCard({
+        type: "Column", gap: 12,
+        children: [
+          text("JRLE está funcionando en tu dispositivo!", "p", { color: "muted" }),
+          { type: "Button", variant: "primary", icon: "play", labelText: "Entrar a Movie+", labelTextEn: "Enter Movie+", onPressed: { event: "wizardFinish" } },
+        ],
+      }),
+    ]);
+  }
+
+  const verifying = !!v.busy;
+  if (v.mode === "tv" && v.linkId && v.tvCode) {
+    return wrap("PASO 3 DE 3", [
+      ...wizardHero("Paso 3: Verificar", "Completa esta verificación para usar Movie+"),
+      authCard({
+        type: "Column", gap: 12,
+        children: [
+          text("Escanea este código QR con tu teléfono, introduce el código de 6 dígitos y luego pon aquí el código de activación.", "p"),
+          {
+            type: "Row", gap: tv ? 24 : 12, align: "center", justify: "center",
+            children: [
+              {
+                type: "QrImage",
+                value: LINK_SITE + "/jrle-tv-verify?t=" + encodeURIComponent(v.linkId),
+                size: tv ? "large" : "medium",
+                labelText: "Código QR para verificar tu TV",
+                labelTextEn: "QR code to verify your TV",
+                expiresInMs: 600000,
+                onExpire: { event: "verifyRenew" },
+              },
+              {
+                type: "Column", gap: 8, align: "center",
+                children: [
+                  text("Código de tu TV", "label", { color: "primary", bold: true }),
+                  text(String(v.tvCode).replace(/(\d{4})(\d{4})/, "$1 $2"), "h2", { bold: true }),
+                  text("Pon este código en la web desde tu teléfono.", "caption", { color: "muted", maxLines: 3 }),
+                ],
+              },
+            ],
+          },
+          text(v.tvError || "Luego escribe aquí el código de 6 dígitos que te dio la web.", "caption", { color: v.tvError ? "warning" : "muted", maxLines: 3 }),
+          {
+            type: "TextField", key: "tvCode", kind: "number",
+            labelText: "Código de activación", labelTextEn: "Activation code",
+            hintText: "6 dígitos", hintTextEn: "6 digits",
+            maxLength: 6, value: "",
+            onSubmitted: { event: "tvActivate" },
+          },
+          { type: "Button", variant: "primary", icon: "check", labelText: "Activar", labelTextEn: "Activate", onPressed: { event: "tvActivate" } },
+          { type: "Button", variant: "secondary", icon: "refresh", labelText: "Generar código nuevo", labelTextEn: "New code", onPressed: { event: "verifyStart", arg: "tv" } },
+        ],
+      }),
+    ]);
+  }
+
+  const err = clean(v.error, 220);
+  return wrap("PASO 3 DE 3", [
+    ...wizardHero("Paso 3: Verificar", "Completa esta verificación para usar Movie+"),
+    authCard({
+      type: "Column", gap: 12,
+      children: [
+        text(err || "Verifica este dispositivo una sola vez para desbloquear Movie+.", "p", { color: err ? "warning" : "muted" }),
+        text("Se abrirá una ventana segura de verificación. Al terminar, Movie+ cargará tu cartelera.", "caption", { color: "muted" }),
+        { type: "Button", variant: "primary", icon: "check", labelText: verifying ? "Verificando..." : "Verificar", labelTextEn: "Verify", onPressed: { event: "verifyStart", arg: tv ? "tv" : "phone" } },
+        { type: "Button", variant: "secondary", icon: "tv", labelText: "Verificar con QR y código", labelTextEn: "Verify with QR and code", onPressed: { event: "verifyStart", arg: "tv" } },
+      ],
+    }),
+  ]);
+}
+
+async function startVerification(mode, state) {
+  const id = installId();
+  logEvent("link", "start", { mode, plugin: SCOPE });
+  const data = await worker("/link/start", { installId: id, plugin: SCOPE, mode });
+  if (!data || data.ok !== true || !data.linkId) {
+    // Worker sin rutas /v2/link: no romper las copias actuales si el proxy token sigue vigente.
+    if (proxyToken()) {
+      stSet(ST_LEGACY, "1");
+      setWizard("done");
+      logEvent("link", "legacy_fallback", { mode });
+      return { state: { wizardStep: "done", verify: null, legacy: true }, toast: "Verificación básica activada" };
+    }
+    return { state: { verify: { busy: false, error: "No se pudo iniciar la verificación. Revisa tu conexión e inténtalo de nuevo." } } };
+  }
+  if (mode === "tv") {
+    if (!data.nonce) return { state: { verify: { busy: false, error: "No se pudo generar el código de TV." } } };
+    const tvCode = tvCodeFor(data.linkId, id, data.nonce);
+    logEvent("link", "tv_started", {});
+    return { state: { verify: { mode: "tv", linkId: data.linkId, nonce: data.nonce, tvCode, expiresAt: Date.now() + (Number(data.expiresInMs) || 600000), tvError: "" } } };
+  }
+  const proof = browserProof(data.linkId, id);
+  if (!kino.visualBrowser || typeof kino.visualBrowser !== "object" || kino.visualBrowser.available === false) {
+    if (proxyToken()) {
+      stSet(ST_LEGACY, "1");
+      setWizard("done");
+      logEvent("link", "legacy_no_webview", {});
+      return { state: { wizardStep: "done", verify: null, legacy: true }, toast: "Verificación básica activada" };
+    }
+    return { state: { verify: { busy: false, error: "Este dispositivo no puede abrir la ventana de verificación. Actualiza Kino." } } };
+  }
+  try {
+    const r = await kino.visualBrowser.open({
+      url: LINK_SITE + "/jrle-verify?t=" + encodeURIComponent(data.linkId) + "&p=" + proof,
+      title: "Verificar Movie+",
+      userAgent: LINK_UA + " p=" + proof,
+      doneWhen: { cookies: ["jrle_verify"] },
+      collect: { cookies: ["jrle_verify"] },
+      timeoutMs: 300000,
+    });
+    const code = r && r.status === "done" && r.cookies && typeof r.cookies.jrle_verify === "string" ? clean(r.cookies.jrle_verify, 200) : "";
+    logEvent("link", "window", { status: r ? String(r.status || "") : "null", hasCookie: !!code });
+    if (!code) return { state: { verify: { busy: false, error: "Verificación cancelada. Pulsa Verificar para intentarlo de nuevo." } } };
+    const ex = await worker("/link/exchange", { installId: id, plugin: SCOPE, code });
+    if (!ex || ex.ok !== true || !ex.accessToken) {
+      return { state: { verify: { busy: false, error: "No se pudo canjear la verificación. Inténtalo de nuevo." } } };
+    }
+    saveTokens(ex);
+    stDel(ST_LEGACY);
+    setWizard("ready");
+    logEvent("link", "verified", { mode: "phone" });
+    return { state: { wizardStep: "ready", verify: null } };
+  } catch (e) {
+    const codeErr = e && e.code ? String(e.code) : "";
+    logEvent("link", "window_error", { code: codeErr, message: clean(e && e.message ? e.message : String(e), 160) });
+    if ((codeErr === "unavailable" || codeErr === "forbidden") && proxyToken()) {
+      stSet(ST_LEGACY, "1");
+      setWizard("done");
+      return { state: { wizardStep: "done", verify: null, legacy: true }, toast: "Verificación básica activada" };
+    }
+    const msg = codeErr === "busy" ? "Ya hay una ventana abierta. Ciérrala e inténtalo de nuevo." : "No se pudo abrir la ventana de verificación. Inténtalo de nuevo.";
+    return { state: { verify: { busy: false, error: msg } } };
+  }
+}
+
+async function activateTv(state, value) {
+  const v = state && state.verify && typeof state.verify === "object" ? state.verify : {};
+  const inputs = state && state.inputs && typeof state.inputs === "object" ? state.inputs : {};
+  const raw = value != null ? value : (inputs.tvCode != null ? inputs.tvCode : "");
+  const code = String(raw).replace(/[^0-9]/g, "").slice(0, 6);
+  if (!v.linkId || v.mode !== "tv") {
+    return { state: { verify: { busy: false, error: "Genera un código nuevo e inténtalo otra vez." } } };
+  }
+  if (code.length !== 6) {
+    return { state: { verify: { ...v, tvError: "Escribe el código de 6 dígitos que muestra la web." } } };
+  }
+  const id = installId();
+  const proof = tvCompleteProof(v.linkId, code);
+  const data = await worker("/link/tv-complete", { installId: id, plugin: SCOPE, linkId: v.linkId, activationCode: code, proof });
+  if (!data || data.ok !== true || !data.accessToken) {
+    logEvent("link", "tv_complete_failed", { code: data && data.code ? String(data.code) : "no_response" });
+    return { state: { verify: { ...v, tvError: "Código incorrecto o caducado. Revisa la web e inténtalo de nuevo." }, inputs: { tvCode: "" } } };
+  }
+  saveTokens(data);
+  stDel(ST_LEGACY);
+  setWizard("ready");
+  logEvent("link", "verified", { mode: "tv" });
+  return { state: { wizardStep: "ready", verify: null, inputs: { tvCode: "" } } };
+}
+
 function sheetHero() {
   return [
     { type: "Image", url: ART.MARQUEE, aspect: "4:1", fit: "contain", fill: true, alt: "Movie+ Sala de Cine", altEn: "Movie+ Cinema" },
     { type: "Column", padding: { left: 16, right: 16 }, children: [letter("L_FUNCION", { fill: true })] },
     text("Elige tu función · copias verificadas de Movie+ · sin otros portales", "caption", { color: "primary", textAlign: "center", maxLines: 2 }),
-    goldRule(),
   ];
 }
 
@@ -1959,7 +2317,6 @@ function copiesSheet(ctx, copies, meta) {
       { type: "Image", url: ART.CLAPPER, w: 32, h: 32, aspect: "1:1", fit: "contain", alt: "" },
       text("Copias disponibles", "label", { color: "primary", bold: true }),
       text(list.length > 8 ? "Top 8 de " + list.length : String(list.length), "caption", { color: "muted" }),
-      { type: "Image", url: ART.GOLD_RULE, aspect: "5:1", fit: "contain", weight: 1, opacity: 0.8, alt: "" },
     ],
   });
   list.slice(0, 8).forEach((c, idx) => {
@@ -2031,12 +2388,47 @@ export async function screen(ctx = {}) {
   if (route.name === "detail") return detailView(state, ui);
   if (route.name === "search") return searchView(state, ui);
   if (route.name === "person" && state.person) return personView(state, ui);
-  return mainView(state, ui);
+  const step = wizardStep();
+  if (step === "done") {
+    if (!hasLink()) {
+      setWizard("part3");
+      return wizardView(state, ui, "part3");
+    }
+    return mainView(state, ui);
+  }
+  return wizardView(state, ui, step);
 }
 
 export async function screenEvent({ name, arg, value, state = {}, route = {}, caps = [] } = {}) {
   await null;
   const hasLifecycle = Array.isArray(caps) && caps.includes("lifecycle");
+  if (name === "wizardStart") {
+    setWizard("part2");
+    return { state: { wizardStep: "part2", verify: null } };
+  }
+  if (name === "wizardInstall") {
+    return { go: { url: { href: LINK_SITE + "/jrle", title: "Instalar JRLE" } } };
+  }
+  if (name === "wizardJrleDone") {
+    setWizard("part2b");
+    return { state: { wizardStep: "part2b" } };
+  }
+  if (name === "wizardBgDone") {
+    setWizard("part3");
+    return { state: { wizardStep: "part3" } };
+  }
+  if (name === "wizardFinish") {
+    setWizard("done");
+    const rows = await home();
+    const hero = rows[0] && rows[0].items && rows[0].items[0] ? rows[0].items[0] : null;
+    return { state: { wizardStep: "done", rows, hero, loaded: true, verify: null } };
+  }
+  if (name === "verifyRenew" || name === "verifyStart") {
+    return await startVerification(name === "verifyRenew" ? "tv" : (arg === "tv" ? "tv" : "phone"), state);
+  }
+  if (name === "tvActivate") {
+    return await activateTv(state, value);
+  }
   if (name === "open") {
     const a = parseRef(route.args || state.openArgs || "{}");
     if (a && a.tmdbId) {

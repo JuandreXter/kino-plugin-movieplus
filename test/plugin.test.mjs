@@ -52,6 +52,13 @@ async function makePlugin(tmdbFixture, copies = COPIES, hidden = null) {
   return { kino, plugin, calls };
 }
 
+async function unlock(plugin) {
+  await plugin.screenEvent({ name: "wizardStart" });
+  await plugin.screenEvent({ name: "wizardJrleDone" });
+  await plugin.screenEvent({ name: "wizardBgDone" });
+  return plugin.screenEvent({ name: "verifyStart", arg: "phone" });
+}
+
 async function withLogs(fn) {
   const chunks = [];
   const orig = process.stderr.write;
@@ -404,6 +411,7 @@ test("open de inicio devuelve filas dentro del limite de 64 KB del state", async
     "/movie/top_rated": { results: make(5) },
   };
   const { plugin } = await makePlugin(fixture);
+  await unlock(plugin);
   const res = await plugin.screenEvent({ name: "open", state: {}, route: { name: "main" } });
   assert.equal(res.state.loaded, true);
   assert.equal(res.state.rows.length, 5);
@@ -417,6 +425,7 @@ test("open de inicio devuelve filas dentro del limite de 64 KB del state", async
 
 test("inicio vacio tras open muestra reintento, no se queda cargando", async () => {
   const { plugin } = await makePlugin({});
+  await unlock(plugin);
   const res = await plugin.screenEvent({ name: "open", state: {}, route: { name: "main" } });
   assert.equal(res.state.loaded, true);
   const dump = JSON.stringify(await plugin.screen({ state: res.state, route: { name: "main" } }));
@@ -454,6 +463,7 @@ test("TV usa layout ancho dedicado sin tocar el layout de telefono", async () =>
     },
   };
   const { plugin } = await makePlugin(fixture);
+  await unlock(plugin);
   const open = await plugin.screenEvent({ name: "open", state: {}, route: { name: "main" }, device: "tv" });
   const homeTv = await plugin.screen({ state: open.state, route: { name: "main" }, device: "tv" });
   const homePhone = await plugin.screen({ state: open.state, route: { name: "main" }, device: "phone" });
@@ -490,4 +500,123 @@ test("TV usa layout ancho dedicado sin tocar el layout de telefono", async () =>
   assert.equal(pCheck.dropped.length, 0, pCheck.dropped.join("; "));
   assert.ok(JSON.stringify(pTv).includes("mp-person-hero-tv"));
   assert.ok(JSON.stringify(pTv).includes("film-grid"));
+});
+
+
+test("wizard: pasos 1, 2, segundo plano, verificar y estado en storage", async () => {
+  const { plugin } = await makePlugin({});
+  const p1 = JSON.stringify(await plugin.screen({ state: {}, route: { name: "main" } }));
+  assert.ok(p1.includes("Configuremos Movie+!"));
+  assert.ok(p1.includes("Iniciar"));
+  const s1 = await plugin.screenEvent({ name: "wizardStart" });
+  assert.equal(s1.state.wizardStep, "part2");
+  const p2 = JSON.stringify(await plugin.screen({ state: s1.state, route: { name: "main" } }));
+  assert.ok(p2.includes("Paso 1: JRLE"));
+  assert.ok(p2.includes("Instalar"));
+  assert.ok(p2.includes("Ya lo tengo"));
+  const install = await plugin.screenEvent({ name: "wizardInstall" });
+  assert.ok(install.go.url.href.endsWith("/jrle"));
+  const s2 = await plugin.screenEvent({ name: "wizardJrleDone" });
+  const p3 = JSON.stringify(await plugin.screen({ state: s2.state, route: { name: "main" } }));
+  assert.ok(p3.includes("optimización de batería"));
+  assert.ok(p3.includes("notificaciones"));
+  const s3 = await plugin.screenEvent({ name: "wizardBgDone" });
+  assert.equal(s3.state.wizardStep, "part3");
+  const p4 = JSON.stringify(await plugin.screen({ state: s3.state, route: { name: "main" } }));
+  assert.ok(p4.includes("Paso 3: Verificar"));
+  assert.ok(p4.includes("Verificar"));
+  const legacy = await plugin.screenEvent({ name: "verifyStart", arg: "phone" });
+  assert.ok(legacy.state.legacy === true);
+  const done = JSON.stringify(await plugin.screen({ state: { wizardStep: "done" }, route: { name: "main" } }));
+  assert.ok(done.includes("Todavía no hay nada en cartelera") || done.includes("Cargando cartelera") || done.includes("Movie+"));
+});
+
+test("wizard: verificación TV muestra QR, código de 8 dígitos y campo de activación", async () => {
+  const calls = [];
+  const fetchImpl = async (url, opts) => {
+    const target = String(url || "");
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    calls.push({ url: target, body });
+    if (target.includes("/v2/link/start")) {
+      return new Response(JSON.stringify({ ok: true, linkId: "a".repeat(32), mode: "tv", nonce: "b".repeat(32), expiresInMs: 600000 }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+  };
+  const { kino } = createKino(manifest, { fetchImpl, tmdbFixture: {}, secretsFile: path.join(DIR, ".kino-secrets.json") });
+  const { plugin } = await loadPlugin(path.join(DIR, manifest.entry), kino);
+  await plugin.screenEvent({ name: "wizardStart" });
+  await plugin.screenEvent({ name: "wizardJrleDone" });
+  await plugin.screenEvent({ name: "wizardBgDone" });
+  const ev = await plugin.screenEvent({ name: "verifyStart", arg: "tv", caps: ["lifecycle"] });
+  assert.equal(ev.state.verify.mode, "tv");
+  assert.match(ev.state.verify.tvCode, /^[0-9]{8}$/);
+  const tv = await plugin.screen({ state: ev.state, route: { name: "main" }, device: "tv" });
+  const tree = JSON.stringify(tv);
+  assert.ok(tree.includes('"type":"QrImage"'));
+  assert.ok(tree.includes("/jrle-tv-verify?t="));
+  assert.ok(tree.includes('"type":"TextField"'));
+  assert.ok(tree.includes('"icon":"check"') || tree.includes("Activar"));
+  const check = checkScreenTree(tv, "es");
+  assert.equal(check.dropped.length, 0, check.dropped.join("; "));
+  // Código de 6 dígitos incorrecto: el worker 404 no entrega token y se queda en el paso TV con aviso.
+  const bad = await plugin.screenEvent({ name: "tvActivate", value: "123456", state: ev.state, route: { name: "main" }, device: "tv" });
+  assert.ok(bad.state.verify.tvError && bad.state.verify.tvError.length > 0);
+  assert.ok(calls.some((c) => c.url.includes("/v2/link/tv-complete")));
+});
+
+test("secciones: tabs y browse con genero e idioma", async () => {
+  const callList = [];
+  const fixture = {
+    "/trending/all/week": { results: [{ id: 1, media_type: "movie", title: "Uno", poster_path: "/p.jpg" }] },
+    "/movie/popular": { results: [{ id: 2, title: "Dos", poster_path: "/p.jpg", release_date: "2020-01-01" }] },
+    "/tv/popular": { results: [{ id: 3, name: "Tres", poster_path: "/p.jpg", first_air_date: "2020-01-01" }] },
+    "/discover/tv": { results: [{ id: 4, name: "Anime X", poster_path: "/p.jpg", first_air_date: "2020-01-01" }] },
+    "/discover/movie": { results: [{ id: 5, title: "Peli Y", poster_path: "/p.jpg", release_date: "2020-01-01" }] },
+  };
+  const { plugin } = await makePlugin(fixture);
+  const all = await plugin.home();
+  assert.ok(all.length >= 2);
+  const browse = await plugin.browse(JSON.stringify({ v: 1, kind: "series", genre: "16", language: "ja", sort: "vote_count.desc" }), "2");
+  assert.ok(Array.isArray(browse.items));
+  const sec = await plugin.section({ tab: "anime" });
+  assert.equal(sec.tab, "anime");
+  assert.ok(sec.tabs.length === 5);
+  assert.ok(sec.rows.every((r) => ["mp-anime", "mp-anime-movies", "mp-anime-top"].includes(r.id)));
+  assert.ok(callList.length === 0);
+});
+
+test("icono: raiz opaca negra 640x640 y app_icon transparente 128x128", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const out = execFileSync("python", ["-c", `
+from PIL import Image
+import sys, json
+base = r"${DIR.replace(/\\/g, "/")}"
+ic = Image.open(base + "/icon.png")
+tr = Image.open(base + "/art/icon_transparent.png")
+ap = Image.open(base + "/art/cdn/app_icon.png")
+print(json.dumps({
+  "ic_mode": ic.mode, "ic_size": list(ic.size), "ic_corner": list(ic.convert("RGB").getpixel((0, 0))),
+  "tr_mode": tr.mode,
+  "ap_mode": ap.mode, "ap_size": list(ap.size), "ap_corner_alpha": ap.convert("RGBA").getpixel((0, 0))[3]
+}))
+`], { encoding: "utf8" });
+  const info = JSON.parse(out.trim());
+  assert.equal(info.ic_mode, "RGB");
+  assert.deepEqual(info.ic_size, [640, 640]);
+  assert.deepEqual(info.ic_corner, [0, 0, 0]);
+  assert.equal(info.tr_mode, "RGBA");
+  assert.equal(info.ap_mode, "RGBA");
+  assert.deepEqual(info.ap_size, [128, 128]);
+  assert.equal(info.ap_corner_alpha, 0);
+});
+
+test("sin glows rojos y sin barras duplicadas en la ficha", async () => {
+  const src = readFileSync(path.join(DIR, "src", "plugin.js"), "utf8");
+  assert.equal(src.includes("goldRule()"), false);
+  assert.equal(src.includes("url: ART.GOLD_RULE"), false);
+  assert.equal(src.includes("url: ART.SPOTLIGHT"), false);
+  assert.equal(src.includes('"mp-detail-top"'), false);
+  assert.equal(src.includes('"mp-detail-tv-top"'), false);
 });

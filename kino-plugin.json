@@ -1,8 +1,9 @@
 {
   "id": "movieplus",
   "name": "Movie+",
-  "version": "0.6.8",
+  "version": "0.6.9",
   "apiVersion": 40,
+  "visualBrowser": true,
   "entry": "plugin.js",
   "icon": "icon.png",
   "description": "Sala Movie+: portada a sangre con medidores, placas inclinadas, letreros editoriales y ficha custom; arte propio y copias solo de Movie+.",
@@ -64,7 +65,8 @@
     }
   },
   "secrets": {
-    "proxyToken": "kino-sealed:v1:VPz7yJdJK92Jx19n3la8x8wqzXtB9SGhlS17BrFdPiwQWspBoriX9NDOCd9Rpz7n8QSyQyGnOLceLkf_eeEolxcdxDxR1YiB-uGOlQoeDyiRi5-vQf-AORuN5QI-N1CDJkkFZ4IQ2_qqXbuZQ-5XaRfm6QhNlcSJSyM7Ig"
+    "proxyToken": "kino-sealed:v1:VPz7yJdJK92Jx19n3la8x8wqzXtB9SGhlS17BrFdPiwQWspBoriX9NDOCd9Rpz7n8QSyQyGnOLceLkf_eeEolxcdxDxR1YiB-uGOlQoeDyiRi5-vQf-AORuN5QI-N1CDJkkFZ4IQ2_qqXbuZQ-5XaRfm6QhNlcSJSyM7Ig",
+    "linkProof": "kino-sealed:v1:jLFkBWNoSEkY_e6hS4SIlTwOBY8OCVsVhGMU3IXsPhmncClHxp32pHRvwC6Y2bMEtEpieWgXvx2x91oWckp1nc9DoUoF2wQYC_kfIBI12v0iOdW-pdDq5436Xp1R8BuB5XerDm6geH540x7YuX3PamN09f_z2odjrWUslA"
   },
   "recommends": [
     "kinotvapp/kino-plugin-imdb-api"
@@ -84,6 +86,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "2117c225786557e1fd44411d32483a8b4448df9ff9a3fce2271ab13145790e15ee26dbbd9cac60500c2f8b9b7c6623c499ed5c50f3cefc30b4f5f0e335707303"
+    "value": "dbbaffac3a09b1df0367cba183f76ce738a417e572b5662a57829df7b8b56266de212bcbccf483f2d18c3c44ba013c4fdd5543489a6a5c7b1f8f48335db4b50b"
   }
 }
